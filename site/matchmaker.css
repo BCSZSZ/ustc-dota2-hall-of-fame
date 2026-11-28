@@ -818,36 +818,6 @@
   background: #32765b;
 }
 
-.bp-side-button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-
-.bp-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.draft-secondary {
-  min-height: 44px;
-  padding: 8px 18px;
-  border: 1px solid #c8aa80;
-  border-radius: 8px;
-  color: var(--red-900);
-  font-weight: 700;
-  background: #fffefa;
-}
-
-.draft-secondary:hover:not(:disabled) {
-  background: #fff2d2;
-}
-
-.draft-secondary:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
 #bpForecast {
   margin-bottom: 4px;
 }

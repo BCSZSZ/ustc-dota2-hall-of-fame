@@ -1,6 +1,6 @@
 import { heroPool, metaEdge, overallEdge, suggestBp } from "./bp-model.js?v=3";
 import {
-  attachPositionRatings, balancedSplit, buildLeagueRoster, calibrateModel, forecastTeams, POSITION_NAMES, teamLineup,
+  attachPositionRatings, buildLeagueRoster, calibrateModel, forecastTeams, POSITION_NAMES, teamLineup,
 } from "./matchmaker-model.js?v=12";
 import { loadSharedMmr } from "./shared-mmr.js?v=4";
 
@@ -9,7 +9,6 @@ const inputs = document.querySelector("#bpInputs");
 const status = document.querySelector("#bpStatus");
 const selection = document.querySelector("#bpSelection");
 const submit = document.querySelector("#bpSubmit");
-const balance = document.querySelector("#bpBalance");
 const search = document.querySelector("#bpSearch");
 const rosterList = document.querySelector("#bpRoster");
 const noMatches = document.querySelector("#bpNoMatches");
@@ -74,7 +73,6 @@ function chosen(side) {
 const count = (side) => chosen(side).length;
 
 function assign(id, side) {
-  if (side && count(side) >= TEAM_SIZE && assigned.get(id) !== side) return;
   if (side) assigned.set(id, side);
   else assigned.delete(id);
   hideResults();
@@ -108,17 +106,16 @@ function renderSelection() {
     checkbox.disabled = !side && total >= TEAM_SIZE * 2;
     row.classList.toggle("bp-row-disabled", checkbox.disabled);
     for (const button of row.querySelectorAll("button[data-side]")) {
-      const target = button.dataset.side;
       button.hidden = !side;
-      button.setAttribute("aria-pressed", String(side === target));
-      button.disabled = side !== target && count(target) >= TEAM_SIZE;
-      button.title = button.disabled ? `${teamNames[target]}已满 ${TEAM_SIZE} 人，先移出一人` : `放到${teamNames[target]}`;
+      button.setAttribute("aria-pressed", String(side === button.dataset.side));
+      button.title = `放到${teamNames[button.dataset.side]}`;
     }
   }
   const [a, b] = sides.map(count);
-  selection.textContent = `甲队 ${a} / ${TEAM_SIZE} · 乙队 ${b} / ${TEAM_SIZE}`;
+  const hint = total < TEAM_SIZE * 2 ? `，再勾 ${TEAM_SIZE * 2 - total} 人`
+    : a > TEAM_SIZE ? `，把 ${a - TEAM_SIZE} 人切到乙队` : b > TEAM_SIZE ? `，把 ${b - TEAM_SIZE} 人切到甲队` : "";
+  selection.textContent = `甲队 ${a} / ${TEAM_SIZE} · 乙队 ${b} / ${TEAM_SIZE}${hint}`;
   submit.disabled = a !== TEAM_SIZE || b !== TEAM_SIZE;
-  balance.disabled = total !== TEAM_SIZE * 2;
 }
 
 function renderRoster() {
@@ -158,19 +155,6 @@ function renderRoster() {
 function hideResults() {
   poolsSection.hidden = true;
   adviceSection.hidden = true;
-}
-
-// Re-split the ten chosen players into the most even teams, keeping as many players on their side as possible.
-function balanceTeams() {
-  const players = [...assigned.keys()].map((id) => playersById.get(id));
-  const plan = balancedSplit(players, { scale, positions: Boolean(positionStats) });
-  const stay = plan.teamA.filter((player) => assigned.get(player.accountId) === "A").length;
-  const [toA, toB] = stay >= 3 ? [plan.teamA, plan.teamB] : [plan.teamB, plan.teamA];
-  assigned.clear();
-  for (const player of toA) assigned.set(player.accountId, "A");
-  for (const player of toB) assigned.set(player.accountId, "B");
-  hideResults();
-  renderSelection();
 }
 
 // ---------- 双方绝活 ----------
@@ -298,10 +282,7 @@ form.addEventListener("submit", (event) => {
 rosterList.addEventListener("change", ({ target }) => {
   const id = Number(target.value);
   if (!playersById.has(id)) return;
-  if (!target.checked) return assign(id, null);
-  const side = count("A") < TEAM_SIZE ? "A" : count("B") < TEAM_SIZE ? "B" : null;
-  if (side) assign(id, side);
-  else renderSelection();
+  assign(id, target.checked ? "A" : null);
 });
 
 rosterList.addEventListener("click", ({ target }) => {
@@ -320,7 +301,6 @@ for (const side of sides) {
 }
 
 search.addEventListener("input", renderRoster);
-balance.addEventListener("click", balanceTeams);
 
 // ---------- 数据 ----------
 
