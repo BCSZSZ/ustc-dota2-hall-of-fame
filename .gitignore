@@ -1,4 +1,7 @@
 .env
+# API tokens kept as files
+*token*.txt
+*token*.rtf
 .venv/
 __pycache__/
 .pytest_cache/

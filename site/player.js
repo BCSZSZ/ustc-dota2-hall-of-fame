@@ -1,6 +1,6 @@
 // Player page: player.html?id=<account_id>[&from=YYYY-MM-DD&to=YYYY-MM-DD].
 
-import { leagueEntries, positionMaps } from "./heatmaps.js?v=1";
+import { leagueEntries, positionMaps } from "./heatmaps.js?v=2";
 import { positionProfile } from "./matchmaker-model.js?v=12";
 import { laneSection } from "./positions.js?v=5";
 import {
@@ -18,7 +18,7 @@ function leagueMaps(games) {
   leagueEntries(games).then((entries) => {
     body.replaceChildren(entries.length ? positionMaps(el, entries) : el("p", { class: "draft-meta" }, "这些比赛还没有号位数据。"));
   });
-  return section("位置与眼位", "按这名选手在所选时间内每场打的号位分开统计，没有场数下限。位置是本站解析的录像里整局每秒的位置，只计存活时间；眼位是 OpenDota 解析的插眼位置。夜魇方的比赛绕地图中心翻转，全部按天辉视角（基地在左下）显示。", body);
+  return section("位置与眼位", "按这名选手在所选时间内每场打的号位分开统计，没有场数下限。位置是本站解析的录像里整局每秒的位置，只计存活时间；眼位是 OpenDota 解析的插眼位置。天辉和夜魇分开画，左边天辉、右边夜魇。", body);
 }
 
 function playerDetail(games, matches) {
