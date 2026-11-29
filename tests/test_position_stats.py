@@ -73,7 +73,7 @@ def test_lists_opendota_games_and_prefers_stratz_positions(tmp_path: Path) -> No
                                    "positions": {"1": [0, 0], "2": [2, 1], "3": [1, 0], "4": [1, 1], "5": [0, 0]},
                                    "heroes": [[9, 2, 1], [7, 1, 1], [5, 1, 0]], "pool_games": [4, 2],
                                    "pool": {"1": [], "2": [[9, 2, 1]], "3": [[5, 1, 0]], "4": [[7, 1, 1]], "5": []},
-                                   "position_check": [0, 1]}
+                                   "position_check": [0, 1], "matches": [[1, 4, 7], [2, 2, 9], [3, 2, 9], [6, 3, 5]]}
 
 
 def test_falls_back_to_one_source_and_keeps_the_previous_record(tmp_path: Path) -> None:

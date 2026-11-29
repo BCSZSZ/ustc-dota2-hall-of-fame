@@ -131,13 +131,13 @@ def refresh_position_stats(*, data_dir: Path, account_ids: Iterable[int], opendo
                 agreed += other == game["position"]
             position = game["position"] or other
             if position:
-                every.append((game["start"], position, game["won"], game["hero"] or derived.get(match_id, {}).get("hero"), match_id in known))
+                every.append((game["start"], position, game["won"], game["hero"] or derived.get(match_id, {}).get("hero"), match_id in known, match_id))
         games = every[:SAMPLE]
         from_stratz = sum(game[4] for game in games)
         sources = {"stratz": from_stratz, "opendota": len(games) - from_stratz}
         positions = {position: [0, 0] for position in "12345"}
         heroes: dict[int, list[int]] = {}
-        for _, position, won, hero, _ in games:
+        for _, position, won, hero, *_ in games:
             positions[position][0] += 1
             positions[position][1] += won
             if isinstance(hero, int) and hero > 0:
@@ -145,7 +145,7 @@ def refresh_position_stats(*, data_dir: Path, account_ids: Iterable[int], opendo
                 heroes[hero][0] += 1
                 heroes[hero][1] += won
         pool: dict[str, dict[int, list[int]]] = {position: {} for position in "12345"}
-        for _, position, won, hero, _ in every:
+        for _, position, won, hero, *_ in every:
             if isinstance(hero, int) and hero > 0:
                 record = pool[position].setdefault(hero, [0, 0])
                 record[0] += 1
@@ -162,6 +162,9 @@ def refresh_position_stats(*, data_dir: Path, account_ids: Iterable[int], opendo
             # Every counted game in the window: [games, wins] overall and each position's most played heroes.
             "pool_games": [len(every), sum(game[2] for game in every)],
             "pool": {position: _top(record, POOL_SIZE) for position, record in pool.items()},
+            # The sampled games, newest first: [match ID, position, hero ID or None]. The heatmap batch reads
+            # them and finds the player in a replay by hero, since hidden profiles have no account ID there.
+            "matches": [[game[5], int(game[1]), game[3] if isinstance(game[3], int) and game[3] > 0 else None] for game in games],
         }
     _write(data_dir / "position-stats.json", {"schema_version": 1, "generated_at_utc": _iso(now), "sample": SAMPLE, "players": players})
     return {"players": len(players), "failed": failed}
