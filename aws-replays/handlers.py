@@ -57,10 +57,15 @@ REPLAY_MAX_AGE = timedelta(days=120)
 DOWNLOAD_SECONDS = 300
 MAPS_CACHE = "public, max-age=900"
 
-STRATZ_GAME = """query($a: Long!, $id: Long!) { player(steamAccountId: $a) {
-  matches(request: {matchIds: [$id], take: 1}) { id durationSeconds parsedDateTime
-    players(steamAccountId: $a) { isRadiant heroId playbackData { playerUpdatePositionEvents { time x y } }
-      stats { wards { type positionX positionY } } } } } }"""
+# STRATZ rebuilds playback from Valve's replays, so it has whole-game positions only for recent games (seen at
+# 15 days, gone at 29 in 2026-11). Older games get one batched query per player for side and wards.
+PLAYBACK_MAX_AGE = timedelta(days=35)
+STRATZ_GAMES = """query($a: Long!, $ids: [Long]!) { player(steamAccountId: $a) {
+  matches(request: {matchIds: $ids, take: %d}) { id startDateTime durationSeconds parsedDateTime
+    players(steamAccountId: $a) { isRadiant stats { wards { type positionX positionY } } } } } }""" % CHECK_BATCH
+STRATZ_PLAYBACK = """query($a: Long!, $id: Long!) { player(steamAccountId: $a) {
+  matches(request: {matchIds: [$id], take: 1}) { id players(steamAccountId: $a) {
+    playbackData { playerUpdatePositionEvents { time x y } } } } } }"""
 STRATZ_WARDS = """query($a: Long!, $ids: [Long]!) { player(steamAccountId: $a) {
   matches(request: {matchIds: $ids, take: %d}) { id players(steamAccountId: $a) { heroId stats { wards { type } } } } } }""" % CHECK_BATCH
 
@@ -324,49 +329,73 @@ def run_stratz(*, store: Any, stats: dict[str, Any], http: httpx.Client, now: da
     parsed = set(_ids(store.list("parsed/"), "parsed/"))
     states = _states(store, _ids(store.list("state/"), "state/"))
     start = clock()
-    done = waiting = 0
-    for match_id in sorted(match_id for match_id, state in states.items()
-                           if state.get("route") in ("stratz", "missing") and match_id in sampled and match_id not in parsed
-                           and _due(state, now)):
-        if clock() - start > STRATZ_BUDGET_SECONDS:
-            break
-        state = states[match_id]
-        players: dict[str, Any] = {}
+    due = [match_id for match_id, state in sorted(states.items())
+           if state.get("route") in ("stratz", "missing") and match_id in sampled and match_id not in parsed and _due(state, now)]
+    by_account: dict[str, list[tuple[int, int]]] = {}
+    for match_id in due:
         for account, hero in sampled[match_id]:
+            by_account.setdefault(account, []).append((match_id, hero))
+    players: dict[int, dict[str, Any]] = {match_id: {} for match_id in due}
+    asked: dict[int, set[str]] = {match_id: set() for match_id in due}
+    for account, games in sorted(by_account.items()):
+        for offset in range(0, len(games), CHECK_BATCH):
+            if clock() - start > STRATZ_BUDGET_SECONDS:
+                break
+            batch = games[offset:offset + CHECK_BATCH]
             try:
-                data = post_graphql(http, STRATZ_GAME, {"a": int(account), "id": match_id})
+                data = post_graphql(http, STRATZ_GAMES, {"a": int(account), "ids": [match_id for match_id, _ in batch]})
             except (httpx.HTTPError, ValueError, StratzError) as error:
-                print(f"{match_id}: STRATZ failed for {account} ({error})")
+                print(f"STRATZ failed for {account} ({error})")
                 continue
-            game = ((data.get("player") or {}).get("matches") or [None])[0]
-            player = ((game or {}).get("players") or [None])[0]
-            if not player:
-                continue
-            events = (player.get("playbackData") or {}).get("playerUpdatePositionEvents") or []
-            od = (state.get("od_wards") or {}).get(str(hero))
-            # STRATZ's ward list only means something for a game it parsed.
-            stratz_wards = wards_from_stratz((player.get("stats") or {}).get("wards") or []) if game.get("parsedDateTime") else None
-            wards = od if od is not None else stratz_wards
-            if not events and wards is None:
-                continue
-            players[str(hero)] = {
-                "radiant": bool(player.get("isRadiant")),
-                "heat": from_stratz(events, game.get("durationSeconds") or 0) if events else None,
-                "wards": wards, "wards_source": "opendota" if od is not None else "stratz",
-            }
-        if players:
-            store.put_json(f"parsed/{match_id}.json", {"v": 1, "match_id": match_id, "positions": "stratz", "players": players})
+            found = {game["id"]: game for game in (data.get("player") or {}).get("matches") or []}
+            for match_id, hero in batch:
+                asked[match_id].add(account)
+                game = found.get(match_id)
+                player = ((game or {}).get("players") or [None])[0]
+                if not player:
+                    continue
+                od = (states[match_id].get("od_wards") or {}).get(str(hero))
+                # STRATZ's ward list only means something for a game it parsed.
+                stratz_wards = wards_from_stratz((player.get("stats") or {}).get("wards") or []) if game.get("parsedDateTime") else None
+                wards = od if od is not None else stratz_wards
+                heat = None
+                if now.timestamp() - (game.get("startDateTime") or 0) <= PLAYBACK_MAX_AGE.total_seconds():
+                    heat = _stratz_playback(http, account, match_id, game.get("durationSeconds") or 0)
+                if heat is None and wards is None:
+                    continue
+                players[match_id][str(hero)] = {"radiant": bool(player.get("isRadiant")), "heat": heat, "wards": wards,
+                                                "wards_source": "opendota" if od is not None else "stratz"}
+    done = waiting = 0
+    for match_id in due:
+        # A game whose players were not all asked this run (time ran out) waits for the next run.
+        if asked[match_id] != {account for account, _ in sampled[match_id]}:
+            continue
+        state = states[match_id]
+        if players[match_id]:
+            store.put_json(f"parsed/{match_id}.json", {"v": 1, "match_id": match_id, "positions": "stratz", "players": players[match_id]})
             store.delete(f"state/{match_id}.json")
             done += 1
-        else:
-            state["stratz_tries"] = state.get("stratz_tries", 0) + 1
-            if state["stratz_tries"] >= STRATZ_TRIES:
-                state["route"] = "missing"
-            state["next"] = _iso(now + (MISSING_RETRY if state["route"] == "missing" else timedelta(days=1)))
-            store.put_json(f"state/{match_id}.json", state)
-            waiting += 1
+            continue
+        state["stratz_tries"] = state.get("stratz_tries", 0) + 1
+        if state["stratz_tries"] >= STRATZ_TRIES:
+            state["route"] = "missing"
+        state["next"] = _iso(now + (MISSING_RETRY if state["route"] == "missing" else timedelta(days=1)))
+        store.put_json(f"state/{match_id}.json", state)
+        waiting += 1
     checked = check_wards(store=store, sampled=sampled, parsed=parsed, http=http, budget_left=lambda: STRATZ_BUDGET_SECONDS - (clock() - start))
-    return {"stratz_parsed": done, "stratz_waiting": waiting, "ward_checks": checked}
+    return {"stratz_parsed": done, "stratz_waiting": waiting, "stratz_left": len(due) - done - waiting, "ward_checks": checked}
+
+
+def _stratz_playback(http: httpx.Client, account: str, match_id: int, duration: int) -> list[int] | None:
+    try:
+        data = post_graphql(http, STRATZ_PLAYBACK, {"a": int(account), "id": match_id})
+    except (httpx.HTTPError, ValueError, StratzError) as error:
+        print(f"{match_id}: STRATZ playback failed for {account} ({error})")
+        return None
+    game = ((data.get("player") or {}).get("matches") or [None])[0]
+    player = ((game or {}).get("players") or [None])[0]
+    events = ((player or {}).get("playbackData") or {}).get("playerUpdatePositionEvents") or []
+    return from_stratz(events, duration) if events else None
 
 
 def check_wards(*, store: Any, sampled: dict[int, Any], parsed: set[int], http: httpx.Client,

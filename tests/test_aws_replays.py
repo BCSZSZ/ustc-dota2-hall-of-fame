@@ -127,15 +127,17 @@ def test_planner_queues_and_maps_rebuild_only_when_inputs_change() -> None:
     assert run_planner(store=store, stats=stats, send=sent.append, now=later)["maps"] == 0 and sent == [2]
 
 
-def stratz_http(players_by_account: dict, calls: list) -> httpx.Client:
+def stratz_http(players_by_account: dict, calls: list, age_days: float = 1) -> httpx.Client:
+    """Batched game queries ("ids") return each requested game the account has; playback queries ("id") its events."""
     def handle(request: httpx.Request) -> httpx.Response:
         variables = json.loads(request.content)["variables"]
         calls.append(variables)
+        player = players_by_account.get(variables["a"])
         if "ids" in variables:
-            matches = [{"id": match_id, "players": [{"stats": {"wards": [{"type": 0}]}}]} for match_id in variables["ids"]]
+            matches = [{"id": match_id, "startDateTime": int(NOW.timestamp() - age_days * 86400), "durationSeconds": 10,
+                        "parsedDateTime": 1, "players": [player]} for match_id in variables["ids"]] if player else []
         else:
-            player = players_by_account.get(variables["a"])
-            matches = [{"id": variables["id"], "durationSeconds": 10, "parsedDateTime": 1, "players": [player]}] if player else []
+            matches = [{"id": variables["id"], "players": [player]}] if player else []
         return httpx.Response(200, json={"data": {"player": {"matches": matches}}})
     return httpx.Client(transport=httpx.MockTransport(handle))
 
@@ -146,11 +148,11 @@ def test_stratz_fills_games_whose_replay_is_gone_and_checks_ward_counts() -> Non
     store.put_json("state/3.json", {"route": "stratz", "od_wards": {"9": [1, 150, 150]}})
     store.put_json("parsed/1.json", {"positions": "replay", "players": {"5": {"radiant": True, "heat": [], "wards": [0, 1, 1]}}})
     events = [{"time": 0, "x": 100, "y": 100}]
-    http = stratz_http({7: {"isRadiant": True, "heroId": 5, "playbackData": {"playerUpdatePositionEvents": events},
+    http = stratz_http({7: {"isRadiant": True, "playbackData": {"playerUpdatePositionEvents": events},
                             "stats": {"wards": [{"type": 1, "positionX": 80, "positionY": 90}]}},
-                        8: {"isRadiant": False, "heroId": 9, "playbackData": {"playerUpdatePositionEvents": events}, "stats": {}}}, calls)
+                        8: {"isRadiant": False, "playbackData": {"playerUpdatePositionEvents": events}, "stats": {}}}, calls)
     result = run_stratz(store=store, stats=stats, http=http, now=NOW)
-    assert result == {"stratz_parsed": 1, "stratz_waiting": 0, "ward_checks": 1}
+    assert result == {"stratz_parsed": 1, "stratz_waiting": 0, "stratz_left": 0, "ward_checks": 1}
     players = store.objects["parsed/3.json"]["players"]
     assert players["5"] == {"radiant": True, "heat": [18, 18, 5], "wards": [1, 80, 90], "wards_source": "stratz"}
     assert players["9"]["wards"] == [1, 150, 150] and players["9"]["wards_source"] == "opendota"
@@ -158,15 +160,18 @@ def test_stratz_fills_games_whose_replay_is_gone_and_checks_ward_counts() -> Non
     assert store.objects["checks/wards.json"]["games"] == {"1:5": [1, 1]}
 
 
-def test_stratz_keeps_wards_of_old_games_without_positions() -> None:
-    store = Store()
-    stats = {"players": {"7": {"matches": [[3, 1, 5]]}}}
+def test_stratz_skips_playback_for_old_games_and_keeps_their_wards() -> None:
+    store, calls = Store(), []
+    stats = {"players": {"7": {"matches": [[3, 1, 5], [4, 1, 5]]}}}
     store.put_json("state/3.json", {"route": "stratz"})
-    http = stratz_http({7: {"isRadiant": False, "heroId": 5, "playbackData": None,
-                            "stats": {"wards": [{"type": 0, "positionX": 120, "positionY": 140}]}}}, [])
-    assert run_stratz(store=store, stats=stats, http=http, now=NOW)["stratz_parsed"] == 1
+    store.put_json("state/4.json", {"route": "stratz"})
+    http = stratz_http({7: {"isRadiant": False, "playbackData": None,
+                            "stats": {"wards": [{"type": 0, "positionX": 120, "positionY": 140}]}}}, calls, age_days=200)
+    assert run_stratz(store=store, stats=stats, http=http, now=NOW)["stratz_parsed"] == 2
     assert store.objects["parsed/3.json"]["players"]["5"] == {"radiant": False, "heat": None, "wards": [0, 120, 140],
                                                                "wards_source": "stratz"}
+    # One batched query for both games and no playback query (their ward check comes in a later run).
+    assert calls == [{"a": 7, "ids": [3, 4]}]
 
 
 def test_stratz_marks_missing_after_repeated_empty_answers_and_retries_monthly() -> None:
