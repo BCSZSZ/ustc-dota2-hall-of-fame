@@ -10,7 +10,9 @@ with this boundary attached, so a template pushed through GitHub cannot grant it
 import json
 
 STACK = "ustc-dota2-heatmaps"
-REPO = "BCSZSZ/ustc-dota2-hall-of-fame"
+# The repository's OIDC subject uses GitHub's immutable form (owner and repository IDs), so a renamed or re-created
+# repository of the same name cannot assume the role.
+SUBJECT_PREFIX = "repo:BCSZSZ@18397912/ustc-dota2-hall-of-fame@1444264064"
 
 
 def sub(text: str) -> dict:
@@ -74,7 +76,7 @@ template = {
                 "Principal": {"Federated": sub("arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com")},
                 "Action": "sts:AssumeRoleWithWebIdentity",
                 "Condition": {"StringEquals": {"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-                                               "token.actions.githubusercontent.com:sub": f"repo:{REPO}:ref:refs/heads/main"}}}]},
+                                               "token.actions.githubusercontent.com:sub": f"{SUBJECT_PREFIX}:ref:refs/heads/main"}}}]},
             "Policies": [{"PolicyName": "deploy-heatmaps", "PolicyDocument": {"Version": "2012-10-17", "Statement": [
                 {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
                 {"Effect": "Allow", "Action": ["ecr:BatchCheckLayerAvailability", "ecr:InitiateLayerUpload", "ecr:UploadLayerPart",
