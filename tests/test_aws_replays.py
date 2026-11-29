@@ -1,0 +1,158 @@
+import bz2
+import json
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "aws-replays"))
+
+import handlers  # noqa: E402
+from handlers import OpenDotaClient, plan, process_game, run_planner, run_stratz  # noqa: E402
+
+NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
+REPLAY = bz2.compress(b"demo")
+
+
+class Store:
+    def __init__(self) -> None:
+        self.objects: dict[str, object] = {}
+        self.files: list[str] = []
+
+    def get_json(self, key):
+        return json.loads(json.dumps(self.objects[key])) if key in self.objects else None
+
+    def put_json(self, key, value, cache=None):
+        self.objects[key] = json.loads(json.dumps(value))
+
+    def put_file(self, key, path):
+        self.files.append(key)
+
+    def delete(self, key):
+        self.objects.pop(key, None)
+
+    def list(self, prefix):
+        return {key: f"etag-{hash(json.dumps(value)) & 0xffff}" for key, value in self.objects.items() if key.startswith(prefix)}
+
+
+def opendota(matches: dict[int, dict], calls: list) -> OpenDotaClient:
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path, request.headers.get("Authorization")))
+        if request.url.host == "replays.test":
+            return httpx.Response(404) if "gone" in request.url.path else httpx.Response(200, content=REPLAY)
+        match_id = int(request.url.path.rsplit("/", 1)[1])
+        if request.method == "POST":
+            return httpx.Response(200, json={"job": {"jobId": 1}})
+        return httpx.Response(200, json=matches[match_id])
+    http = httpx.Client(transport=httpx.MockTransport(handle))
+    return OpenDotaClient(http, "key"), http
+
+
+def fake_parse(path):
+    assert path.name.endswith(".dem.bz2") and bz2.decompress(path.read_bytes()) == b"demo"
+    return [{"type": "interval", "slot": 0, "time": 1, "x": 100, "y": 100, "hero_id": 5, "life_state": 0},
+            {"type": "interval", "slot": 6, "time": 1, "x": 150, "y": 150, "hero_id": 9, "life_state": 0},
+            {"type": "obs", "slot": 6, "x": 120, "y": 120}]
+
+
+def test_worker_parses_a_replay_and_prefers_opendota_wards(tmp_path: Path) -> None:
+    store, calls = Store(), []
+    client, http = opendota({1: {"replay_url": "http://replays.test/1.dem.bz2",
+                                 "players": [{"hero_id": 5, "obs_log": [{"x": 101, "y": 99}], "sen_log": []}, {"hero_id": 9}]}}, calls)
+    store.put_json("state/1.json", {"queued": "2026-12-01T11:00:00Z"})
+    outcome = process_game(1, store=store, opendota=client, http=http, now=NOW, parse=fake_parse, workdir=tmp_path)
+    assert outcome == "parsed 2 heroes"
+    assert store.files == ["replays/1.dem.bz2"] and "state/1.json" not in store.objects
+    players = store.objects["parsed/1.json"]["players"]
+    assert players["5"] == {"radiant": True, "heat": [18, 18, 1], "wards": [0, 101, 99], "wards_source": "opendota"}
+    assert players["9"]["radiant"] is False and players["9"]["wards"] == [0, 120, 120] and players["9"]["wards_source"] == "replay"
+    assert [call[2] for call in calls] == [None, None]  # free quota first
+
+
+def test_worker_asks_opendota_for_a_missing_url_then_hands_over_to_stratz(tmp_path: Path) -> None:
+    store, calls = Store(), []
+    client, http = opendota({2: {"players": []}}, calls)
+    for _ in range(3):
+        process_game(2, store=store, opendota=client, http=http, now=NOW, parse=fake_parse, workdir=tmp_path)
+    assert [call[0] for call in calls] == ["GET", "POST", "GET", "POST", "GET"]
+    state = store.objects["state/2.json"]
+    assert state["route"] == "stratz" and state["requested"] == 3 and state["next"] == "2026-12-01T15:00:00Z"
+
+
+def test_worker_hands_a_deleted_replay_to_stratz(tmp_path: Path) -> None:
+    store, calls = Store(), []
+    client, http = opendota({3: {"replay_url": "http://replays.test/gone.dem.bz2", "players": []}}, calls)
+    assert process_game(3, store=store, opendota=client, http=http, now=NOW, parse=fake_parse, workdir=tmp_path).startswith("replay gone")
+    assert store.objects["state/3.json"]["route"] == "stratz" and not store.files
+
+
+def test_opendota_switches_to_the_key_after_the_daily_quota() -> None:
+    seen = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("Authorization"))
+        if "Authorization" not in request.headers:
+            return httpx.Response(429, json={"error": "daily API limit exceeded"})
+        return httpx.Response(200, json={"ok": True})
+    client = OpenDotaClient(httpx.Client(transport=httpx.MockTransport(handle)), "key")
+    assert client.call("GET", "/matches/1") == {"ok": True} and client.call("GET", "/matches/2") == {"ok": True}
+    assert seen == [None, "Bearer key", "Bearer key"]
+
+
+def test_plan_skips_parsed_queued_stratz_and_waiting_games() -> None:
+    sampled = {match_id: [("7", 1)] for match_id in range(1, 7)}
+    states = {2: {"queued": "2026-12-01T11:00:00Z"}, 3: {"queued": "2026-12-01T09:00:00Z"}, 4: {"route": "stratz"},
+              5: {"next": "2026-12-01T13:00:00Z"}}
+    assert plan(sampled, {6}, states, NOW) == [1, 3]
+
+
+def test_planner_queues_and_maps_rebuild_only_when_inputs_change() -> None:
+    store, sent = Store(), []
+    stats = {"players": {"7": {"since": "2026-09-01", "matches": [[1, 1, 5], [2, 1, 5]]}}}
+    store.put_json("parsed/1.json", {"positions": "replay", "players": {"5": {"radiant": True, "heat": [1, 1, 3], "wards": []}}})
+    result = run_planner(store=store, stats=stats, send=sent.append, now=NOW)
+    assert sent == [2] and result["queued"] == 1 and result["maps"] == 1
+    assert store.objects["maps/7.json"]["sources"] == {"replay": 1, "stratz": 0, "missing": 1}
+    assert store.objects["state/2.json"]["queued"] == "2026-12-01T12:00:00Z"
+    later = NOW + timedelta(minutes=30)
+    assert run_planner(store=store, stats=stats, send=sent.append, now=later)["maps"] == 0 and sent == [2]
+
+
+def stratz_http(players_by_account: dict, calls: list) -> httpx.Client:
+    def handle(request: httpx.Request) -> httpx.Response:
+        variables = json.loads(request.content)["variables"]
+        calls.append(variables)
+        if "ids" in variables:
+            matches = [{"id": match_id, "players": [{"stats": {"wards": [{"type": 0}]}}]} for match_id in variables["ids"]]
+        else:
+            player = players_by_account.get(variables["a"])
+            matches = [{"id": variables["id"], "durationSeconds": 10, "players": [player]}] if player else []
+        return httpx.Response(200, json={"data": {"player": {"matches": matches}}})
+    return httpx.Client(transport=httpx.MockTransport(handle))
+
+
+def test_stratz_fills_games_whose_replay_is_gone_and_checks_ward_counts() -> None:
+    store, calls = Store(), []
+    stats = {"players": {"7": {"matches": [[3, 1, 5], [1, 1, 5]]}, "8": {"matches": [[3, 4, 9]]}}}
+    store.put_json("state/3.json", {"route": "stratz", "od_wards": {"9": [1, 150, 150]}})
+    store.put_json("parsed/1.json", {"positions": "replay", "players": {"5": {"radiant": True, "heat": [], "wards": [0, 1, 1]}}})
+    events = [{"time": 0, "x": 100, "y": 100}]
+    http = stratz_http({7: {"isRadiant": True, "heroId": 5, "playbackData": {"playerUpdatePositionEvents": events},
+                            "stats": {"wards": [{"type": 1, "positionX": 80, "positionY": 90}]}},
+                        8: {"isRadiant": False, "heroId": 9, "playbackData": {"playerUpdatePositionEvents": events}, "stats": {}}}, calls)
+    result = run_stratz(store=store, stats=stats, http=http, now=NOW)
+    assert result == {"stratz_parsed": 1, "stratz_waiting": 0, "ward_checks": 1}
+    players = store.objects["parsed/3.json"]["players"]
+    assert players["5"] == {"radiant": True, "heat": [18, 18, 5], "wards": [1, 80, 90], "wards_source": "stratz"}
+    assert players["9"]["wards"] == [1, 150, 150] and players["9"]["wards_source"] == "opendota"
+    assert "state/3.json" not in store.objects
+    assert store.objects["checks/wards.json"]["games"] == {"1:5": [1, 1]}
+
+
+def test_stratz_gives_up_after_repeated_empty_answers() -> None:
+    store = Store()
+    stats = {"players": {"7": {"matches": [[3, 1, 5]]}}}
+    store.put_json("state/3.json", {"route": "stratz", "stratz_tries": handlers.STRATZ_TRIES - 1})
+    run_stratz(store=store, stats=stats, http=stratz_http({}, []), now=NOW)
+    assert store.objects["state/3.json"]["route"] == "missing"

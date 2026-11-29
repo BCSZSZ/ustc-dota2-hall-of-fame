@@ -1,0 +1,59 @@
+# 常规比赛热力图（AWS 东京区）
+
+选手页“常规比赛”栏的位置和眼位热力图在 AWS 上批量生成，不依赖本机。处理对象是 `site/data/position-stats.json` 里每名选手最近 100 场常规比赛（`matches` 字段：比赛 ID、号位、英雄 ID）。
+
+## 流程
+
+- **planner**（EventBridge，每小时第 5 分钟）：从网站读 `position-stats.json`，把还没处理的比赛放进 SQS（最旧的优先，录像最快被删），再给输入有变化的选手重建 `maps/{account_id}.json`。
+- **worker**（SQS 触发，最多同时 2 个）：向 OpenDota 要录像地址（先用免费额度，额度用完再用付费 key）。
+  - 没有地址就请 OpenDota 去取，3 小时后再试，最多请求 2 次。
+  - 有地址就下载录像，存进 S3，用 odota/parser 解析，写入 `parsed/{match_id}.json`，内容是这场 10 个英雄的整局位置格子和眼位。
+  - 眼位优先用 OpenDota 已有的解析，没有就用自己的解析。两者来自同一个 parser，结果相同。
+  - 录像已被删（403/404/410）、多次没有地址或下载失败的比赛，交给 STRATZ。
+- **stratz_job**（EventBridge，每小时第 35 分钟，不会并发）：
+  - 给交过来的比赛逐场取 STRATZ 的 playbackData 位置（STRATZ 每次只重建一场）和眼位。眼位优先用 OpenDota 的。
+  - 再用 STRATZ 的眼位数量核对已解析的比赛，结果写入 `checks/wards.json`，不一致的打日志。
+- 网页直接读公开的 `maps/` 前缀（只有这个前缀公开，CORS 只允许本站和本机预览）。
+
+S3 里的 `replays/` 存成 Glacier Instant Retrieval，180 天后自动删除。`parsed/`、`maps/`、`checks/` 长期保留，`state/` 在比赛处理完后删除。
+
+核心逻辑在仓库根目录的 `public_maps.py`，Lambda 的外层在 `handlers.py`，测试是 `tests/test_public_maps.py` 和 `tests/test_aws_replays.py`。
+
+## 部署
+
+需要 AWS CLI 的 `personal` profile（`aws sso login --profile personal`）和 Docker。
+
+1. 把 token 存进 SSM（SecureString，只需一次；值从本机 `.env` 读，不进命令历史）：
+
+   ```bash
+   set -a; . ./.env; set +a
+   aws --profile personal --region ap-northeast-1 ssm put-parameter --name /ustc-dota2/opendota-api-key --type SecureString --value "$OPENDOTA_API_KEY" --overwrite
+   aws --profile personal --region ap-northeast-1 ssm put-parameter --name /ustc-dota2/stratz-token --type SecureString --value "$STRATZ_TOKEN" --overwrite
+   ```
+
+2. 第一次部署不带镜像，只建 S3、ECR 和 SQS：
+
+   ```bash
+   python3 aws-replays/render-template.py > /tmp/heatmaps.json
+   aws --profile personal --region ap-northeast-1 cloudformation deploy --stack-name ustc-dota2-heatmaps \
+     --template-file /tmp/heatmaps.json --capabilities CAPABILITY_IAM
+   ```
+
+3. 构建并推送镜像，用带 digest 的地址部署 Lambda。定时任务默认关闭（`SchedulesState=DISABLED`），先手动调用 planner 小批量试跑：
+
+   ```bash
+   repo=$(aws --profile personal --region ap-northeast-1 cloudformation describe-stacks --stack-name ustc-dota2-heatmaps \
+     --query "Stacks[0].Outputs[?OutputKey=='RepositoryUri'].OutputValue" --output text)
+   aws --profile personal --region ap-northeast-1 ecr get-login-password | docker login --username AWS --password-stdin "${repo%%/*}"
+   docker build --platform linux/arm64 --provenance=false -f aws-replays/Dockerfile -t "$repo:latest" .
+   docker push "$repo:latest"
+   digest=$(aws --profile personal --region ap-northeast-1 ecr describe-images --repository-name "${repo#*/}" \
+     --image-ids imageTag=latest --query 'imageDetails[0].imageDigest' --output text)
+   aws --profile personal --region ap-northeast-1 cloudformation deploy --stack-name ustc-dota2-heatmaps \
+     --template-file /tmp/heatmaps.json --capabilities CAPABILITY_IAM \
+     --parameter-overrides ImageUri="$repo@$digest" MaxEnqueue=5
+   ```
+
+4. 试跑结果正常后，打开定时任务、恢复每小时 60 场：`--parameter-overrides ImageUri="$repo@$digest" MaxEnqueue=60 SchedulesState=ENABLED`。
+
+模板由 `render-template.py` 生成，参数见模板。失败三次的 SQS 消息进死信队列（输出 `DeadLetterQueueUrl`）。
