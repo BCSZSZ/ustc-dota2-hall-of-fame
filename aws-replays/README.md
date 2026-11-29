@@ -15,7 +15,9 @@
   - 再用 STRATZ 的眼位数量核对已解析的比赛，结果写入 `checks/wards.json`，不一致的打日志。
 - 网页直接读公开的 `maps/` 前缀（只有这个前缀公开，CORS 只允许本站和本机预览）。
 
-S3 里的 `replays/` 存成 Glacier Instant Retrieval，180 天后自动删除。`parsed/`、`maps/`、`checks/` 长期保留，`state/` 在比赛处理完后删除。
+S3 里的 `replays/` 存成 Glacier Instant Retrieval，180 天后自动删除。`parsed/`（每场 70–100 KB）3 年后自动删除，`maps/` 和 `checks/` 长期保留，`state/` 在比赛处理完后删除。
+
+重试：没有录像地址请 OpenDota 去取 2 次（间隔 3 小时）；下载失败 1 小时后重试，共 4 次；解析不出英雄 6 小时后重试；处理时出错（OpenDota、S3、parser 报错）2 小时后重试，共 3 次。超过次数、或录像已被删（403/404/410）的比赛交给 STRATZ。STRATZ 每天试一次，3 次都没有数据就标为缺数据，之后每 30 天再试一次。
 
 核心逻辑在仓库根目录的 `public_maps.py`，Lambda 的外层在 `handlers.py`，测试是 `tests/test_public_maps.py` 和 `tests/test_aws_replays.py`。
 

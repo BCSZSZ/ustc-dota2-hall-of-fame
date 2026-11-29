@@ -6,7 +6,8 @@ worker      one SQS message per game: OpenDota replay URL (asking OpenDota to fe
 stratz_job  hourly, never concurrent: games whose replay is gone get STRATZ playback positions and wards, and
             parsed games get their ward counts checked against STRATZ.
 
-S3 layout: replays/{id}.dem.bz2 or .dem.zst (expire after 180 days), parsed/{id}.json (one game, every hero we read),
+S3 layout: replays/{id}.dem.bz2 or .dem.zst (expire after 180 days), parsed/{id}.json (one game, every hero we read;
+expire after three years),
 state/{id}.json (retry bookkeeping until a game is parsed), maps/{account}.json (public, read by the site),
 checks/wards.json (ward-count cross-check with STRATZ).
 """
@@ -42,6 +43,10 @@ REQUEUE_AFTER = timedelta(hours=2)
 URL_REQUESTS = 2
 DOWNLOAD_TRIES = 4
 STRATZ_TRIES = 3
+# A game whose processing raises this many times (OpenDota errors, S3 errors, crashes in the parser) goes to STRATZ.
+ERROR_LIMIT = 3
+# Games STRATZ had nothing for are tried again this often.
+MISSING_RETRY = timedelta(days=30)
 STRATZ_BUDGET_SECONDS = 11 * 60
 CHECK_BATCH = 20
 MAPS_CACHE = "public, max-age=900"
@@ -306,7 +311,8 @@ def run_stratz(*, store: Any, stats: dict[str, Any], http: httpx.Client, now: da
     start = clock()
     done = waiting = 0
     for match_id in sorted(match_id for match_id, state in states.items()
-                           if state.get("route") == "stratz" and match_id in sampled and match_id not in parsed and _due(state, now)):
+                           if state.get("route") in ("stratz", "missing") and match_id in sampled and match_id not in parsed
+                           and _due(state, now)):
         if clock() - start > STRATZ_BUDGET_SECONDS:
             break
         state = states[match_id]
@@ -336,7 +342,7 @@ def run_stratz(*, store: Any, stats: dict[str, Any], http: httpx.Client, now: da
             state["stratz_tries"] = state.get("stratz_tries", 0) + 1
             if state["stratz_tries"] >= STRATZ_TRIES:
                 state["route"] = "missing"
-            state["next"] = _iso(now + timedelta(days=1))
+            state["next"] = _iso(now + (MISSING_RETRY if state["route"] == "missing" else timedelta(days=1)))
             store.put_json(f"state/{match_id}.json", state)
             waiting += 1
     checked = check_wards(store=store, sampled=sampled, parsed=parsed, http=http, budget_left=lambda: STRATZ_BUDGET_SECONDS - (clock() - start))
@@ -405,6 +411,18 @@ def planner(event: Any, context: Any) -> dict[str, int]:
     return result
 
 
+def record_error(store: Any, match_id: int, now: datetime) -> str:
+    """Count an exception against the game; retry it in two hours, or hand it to STRATZ after ERROR_LIMIT."""
+    state = store.get_json(f"state/{match_id}.json") or {}
+    state["errors"] = state.get("errors", 0) + 1
+    if state["errors"] >= ERROR_LIMIT:
+        state["route"] = "stratz"
+    state["next"] = _iso(now + timedelta(hours=2))
+    state.pop("queued", None)
+    store.put_json(f"state/{match_id}.json", state)
+    return "handed to STRATZ" if state.get("route") == "stratz" else "retry in 2 h"
+
+
 def worker(event: Any, context: Any) -> dict[str, Any]:
     store = S3Store(os.environ["BUCKET"])
     failures = []
@@ -414,9 +432,12 @@ def worker(event: Any, context: Any) -> dict[str, Any]:
             match_id = json.loads(record["body"])["match_id"]
             try:
                 print(f"{match_id}: {process_game(match_id, store=store, opendota=opendota, http=http, now=datetime.now(UTC))}")
-            except Exception as error:  # noqa: BLE001 - SQS retries the message, then moves it to the dead-letter queue.
-                print(f"{match_id}: failed ({error!r})")
-                failures.append({"itemIdentifier": record["messageId"]})
+            except Exception as error:  # noqa: BLE001 - counted in the game's state; the planner queues it again.
+                try:
+                    print(f"{match_id}: failed ({error!r}), {record_error(store, match_id, datetime.now(UTC))}")
+                except Exception as state_error:  # noqa: BLE001 - S3 itself failed: let SQS deliver the message again.
+                    print(f"{match_id}: failed ({error!r}) and its state could not be saved ({state_error!r})")
+                    failures.append({"itemIdentifier": record["messageId"]})
     return {"batchItemFailures": failures}
 
 

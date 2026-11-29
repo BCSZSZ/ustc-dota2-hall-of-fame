@@ -73,6 +73,7 @@ template = {
             "OwnershipControls": {"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]},
             "LifecycleConfiguration": {"Rules": [
                 {"Id": "ExpireReplays", "Status": "Enabled", "Prefix": "replays/", "ExpirationInDays": 180},
+                {"Id": "ExpireParsedGames", "Status": "Enabled", "Prefix": "parsed/", "ExpirationInDays": 1095},
                 {"Id": "AbortUploads", "Status": "Enabled", "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 1}},
             ]},
             "CorsConfiguration": {"CorsRules": [{

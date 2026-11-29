@@ -150,9 +150,22 @@ def test_stratz_fills_games_whose_replay_is_gone_and_checks_ward_counts() -> Non
     assert store.objects["checks/wards.json"]["games"] == {"1:5": [1, 1]}
 
 
-def test_stratz_gives_up_after_repeated_empty_answers() -> None:
+def test_stratz_marks_missing_after_repeated_empty_answers_and_retries_monthly() -> None:
     store = Store()
     stats = {"players": {"7": {"matches": [[3, 1, 5]]}}}
     store.put_json("state/3.json", {"route": "stratz", "stratz_tries": handlers.STRATZ_TRIES - 1})
     run_stratz(store=store, stats=stats, http=stratz_http({}, []), now=NOW)
-    assert store.objects["state/3.json"]["route"] == "missing"
+    state = store.objects["state/3.json"]
+    assert state["route"] == "missing" and state["next"] == "2026-12-31T12:00:00Z"
+    calls: list = []
+    run_stratz(store=store, stats=stats, http=stratz_http({}, calls), now=NOW + timedelta(days=31))
+    assert len(calls) == 1 and store.objects["state/3.json"]["next"] == "2027-01-31T12:00:00Z"
+
+
+def test_errors_are_retried_then_handed_to_stratz() -> None:
+    store = Store()
+    store.put_json("state/4.json", {"queued": "2026-12-01T11:00:00Z"})
+    assert handlers.record_error(store, 4, NOW) == "retry in 2 h"
+    assert store.objects["state/4.json"] == {"errors": 1, "next": "2026-12-01T14:00:00Z"}
+    handlers.record_error(store, 4, NOW)
+    assert handlers.record_error(store, 4, NOW) == "handed to STRATZ" and store.objects["state/4.json"]["route"] == "stratz"
