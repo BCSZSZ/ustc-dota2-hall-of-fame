@@ -59,3 +59,22 @@ S3 里的 `replays/` 存成 Glacier Instant Retrieval，180 天后自动删除�
 4. 试跑结果正常后，打开定时任务、恢复每小时 60 场：`--parameter-overrides ImageUri="$repo@$digest" MaxEnqueue=60 SchedulesState=ENABLED`。
 
 模板由 `render-template.py` 生成，参数见模板。失败三次的 SQS 消息进死信队列（输出 `DeadLetterQueueUrl`）。
+
+## 从 GitHub Actions 部署
+
+`.github/workflows/heatmaps-aws.yml` 在 `aws-replays/`、`public_maps.py` 等文件改动后推到 main 时（或手动触发）运行：跑测试，在 arm64 机器上构建镜像并推到 ECR，用新镜像更新栈，其他参数保持原值。
+
+它用的两个角色在单独的栈 `ustc-dota2-heatmaps-deploy` 里，由 `render-deploy-roles.py` 生成，通过账号里已有的 GitHub OIDC 身份提供方登录，不存长期密钥：
+
+- `GitHubDeployRole`：只有本仓库 main 分支的工作流能用，只能往这个 ECR 仓库推镜像、更新 `ustc-dota2-heatmaps` 栈。
+- `ExecutionRole`：只有 CloudFormation 能用，权限限定在名字以 `ustc-dota2-heatmaps-` 开头的资源上。
+
+```bash
+repo=$(aws --profile personal --region ap-northeast-1 cloudformation describe-stacks --stack-name ustc-dota2-heatmaps \
+  --query "Stacks[0].Outputs[?OutputKey=='RepositoryUri'].OutputValue" --output text)
+python3 aws-replays/render-deploy-roles.py > /tmp/deploy-roles.json
+aws --profile personal --region ap-northeast-1 cloudformation deploy --stack-name ustc-dota2-heatmaps-deploy \
+  --template-file /tmp/deploy-roles.json --capabilities CAPABILITY_IAM --parameter-overrides RepositoryName="${repo#*/}"
+```
+
+把输出的 `GitHubDeployRoleArn` 和 `ExecutionRoleArn` 分别存为仓库变量 `AWS_HEATMAPS_ROLE_ARN` 和 `AWS_HEATMAPS_EXECUTION_ROLE_ARN`（Settings → Secrets and variables → Actions → Variables）。没设变量时工作流直接跳过。
