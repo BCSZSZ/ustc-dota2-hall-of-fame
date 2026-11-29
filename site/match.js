@@ -1,8 +1,8 @@
 // Match page: match.html?id=<match_id>.
 
-import { deathReview } from "./deaths.js?v=7";
+import { deathReview } from "./deaths.js?v=8";
 import { laneReview } from "./lanes.js?v=10";
-import { matchMap } from "./map.js?v=7";
+import { matchMap } from "./map.js?v=8";
 import {
   LANE_TEXT, comebackTag, el, estimateTag, formatDate, formatDuration, gradeBadge, hero, heroIcon, heroLabel, impText, isMvp, isRadiant,
   item, itemIcon, loadData, minutes, mvpBadge, playerLink, scoreText, scoreTip, state, teamPanel,

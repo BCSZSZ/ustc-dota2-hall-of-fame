@@ -1,7 +1,7 @@
 // Ward and position heatmaps by position on the player page, summed over many games, Radiant and Dire apart.
 // Cells are keyed column * 1000 + row on a grid of `bin` OpenDota map cells (64-192 on both axes).
 
-import { heatCanvas } from "./map.js?v=7";
+import { FOCUS, heatCanvas } from "./map.js?v=8";
 
 const POSITION_NAMES = { 1: "核心", 2: "中单", 3: "劣势路", 4: "辅助", 5: "硬辅助" };
 const SIDES = [["radiant", "天辉"], ["dire", "夜魇"]];
@@ -59,9 +59,9 @@ function positionRow(el, entry) {
   return el("div", { class: "pos-map-row" }, el("div", { class: "pos-map-row-head" }, el("strong", {}, "位置热力图")),
     el("div", { class: "pos-map-pair" }, SIDES.map((side) => {
       const data = entry.sides[side[0]];
-      return figure(el, side, heatCanvas(data.heat, entry.bin, { label: `${entry.position} 号位${side[1]}位置热力图` }),
+      return figure(el, side, heatCanvas(data.heat, entry.bin, { label: `${entry.position} 号位${side[1]}位置热力图`, focus: FOCUS }),
         !data.games ? `没有${side[1]}方的数据。`
-          : data.heatGames ? `${data.heatGames} 场整局的停留时间，越暖越久（对数刻度）。` : "这些比赛没有位置数据。");
+          : data.heatGames ? `${data.heatGames} 场整局的停留时间，只画合计占 80% 停留时间的常去区域，越暖越久。` : "这些比赛没有位置数据。");
     })));
 }
 

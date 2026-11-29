@@ -63,22 +63,49 @@ function heatPalette() {
   return palette;
 }
 
+// How strongly each cell value shows, 0 to 1. One match: log scale against the peak, so every visited cell shows.
+// Many matches (focus): only the cells holding `keep` of the total, on a square-root scale clipped at the cell
+// `clip` of the way up, so the habitual places stand out instead of everywhere anyone ever walked.
+export const FOCUS = Object.freeze({ keep: 0.8, clip: 0.95 });
+
+function intensity(cells, focus) {
+  if (!focus) {
+    const peak = Math.log1p(Math.max(...cells.values()));
+    return (value) => Math.max(0.08, Math.log1p(value) / peak);
+  }
+  const values = [...cells.values()].sort((left, right) => right - left);
+  const total = values.reduce((sum, value) => sum + value, 0);
+  let floor = 0;
+  for (let index = 0, running = 0; index < values.length; index += 1) {
+    running += values[index];
+    if (running >= total * focus.keep) {
+      floor = values[index];
+      break;
+    }
+  }
+  const kept = values.filter((value) => value >= floor);
+  const peak = kept[Math.floor((kept.length - 1) * (1 - focus.clip))] || 1;
+  return (value) => (value < floor ? 0 : Math.min(1, Math.sqrt(value / peak)));
+}
+
 // Draw per-cell totals (key = column * 1000 + row on a grid of `bin` map cells) as blurred blobs coloured by
-// density on a log scale. `spread` is the blob radius in grid steps.
-function paintCells(context, cells, bin, spread = 1.6) {
+// density. `spread` is the blob radius in grid steps.
+function paintCells(context, cells, bin, spread = 1.6, focus = null) {
   if (!cells.size) return;
   const res = context.canvas.width;
-  const peak = Math.log1p(Math.max(...cells.values()));
+  const strength = intensity(cells, focus);
   const layer = document.createElement("canvas");
   layer.width = layer.height = res;
   const shadow = layer.getContext("2d");
   shadow.scale(res / SIZE, res / SIZE);
   const radius = (bin / 128) * SIZE * spread;
   for (const [key, value] of cells) {
+    const alpha = strength(value);
+    if (!alpha) continue;
     const x = 64 + (Math.floor(key / 1000) + 0.5) * bin;
     const y = 64 + ((key % 1000) + 0.5) * bin;
     const gradient = shadow.createRadialGradient(px(x), py(y), 0, px(x), py(y), radius);
-    gradient.addColorStop(0, `rgba(0,0,0,${Math.max(0.08, Math.log1p(value) / peak)})`);
+    gradient.addColorStop(0, `rgba(0,0,0,${alpha})`);
     gradient.addColorStop(1, "rgba(0,0,0,0)");
     shadow.fillStyle = gradient;
     shadow.fillRect(px(x) - radius, py(y) - radius, radius * 2, radius * 2);
@@ -116,7 +143,7 @@ function drawHeat(context, heat, slots, phase, skipLaning) {
 }
 
 // A standalone minimap canvas with one heat layer, for summaries over many games.
-export function heatCanvas(cells, bin, { spread = 1.6, label = "", res = 720 } = {}) {
+export function heatCanvas(cells, bin, { spread = 1.6, label = "", res = 720, focus = null } = {}) {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = res;
   canvas.className = "map-canvas";
@@ -130,7 +157,7 @@ export function heatCanvas(cells, bin, { spread = 1.6, label = "", res = 720 } =
       context.fillStyle = "#24332b";
       context.fillRect(0, 0, SIZE, SIZE);
     }
-    paintCells(context, cells, bin, spread);
+    paintCells(context, cells, bin, spread, focus);
   });
   return canvas;
 }
