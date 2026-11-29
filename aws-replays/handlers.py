@@ -31,7 +31,8 @@ from typing import Any, Callable, Iterable, Iterator
 import httpx
 
 from public_maps import (
-    VERSION, aggregate, from_replay, from_stratz, from_stratz_game, item_benchmarks, sampled_games, wards_from_opendota,
+    VERSION, aggregate, from_replay, from_stratz, from_stratz_game, item_benchmarks, sampled_games, stratz_dewards,
+    wards_from_opendota,
 )
 from stratz import StratzError, post_graphql
 
@@ -77,7 +78,8 @@ STRATZ_PLAYBACK = """query($a: Long!, $id: Long!) { player(steamAccountId: $a) {
   matches(request: {matchIds: [$id], take: 1}) { id players(steamAccountId: $a) {
     playbackData { playerUpdatePositionEvents { time x y } } } } } }"""
 STRATZ_WARDS = """query($a: Long!, $ids: [Long]!) { player(steamAccountId: $a) {
-  matches(request: {matchIds: $ids, take: %d}) { id players(steamAccountId: $a) { heroId stats { wards { type } } } } } }""" % CHECK_BATCH
+  matches(request: {matchIds: $ids, take: %d}) { id parsedDateTime players(steamAccountId: $a) { heroId
+    stats { wards { type } wardDestruction { isWard } } } } } }""" % CHECK_BATCH
 
 
 Constants = tuple[dict[str, str], set[str], dict[int, str]]
@@ -476,12 +478,16 @@ def _stratz_playback(http: httpx.Client, account: str, match_id: int, duration: 
 
 def check_wards(*, store: Any, sampled: dict[int, Any], parsed: set[int], http: httpx.Client,
                 budget_left: Callable[[], float]) -> int:
-    """Compare each replay-parsed hero's ward count with STRATZ's, in batches per player; log disagreements."""
-    record = store.get_json("checks/wards.json") or {"games": {}}
+    """For each parsed hero, in batches per player: record STRATZ's bounty-credited ward kills in the game (the
+    replay cannot tell who was paid), and compare our ward count with STRATZ's, logging disagreements. A game
+    STRATZ never parsed gets no ward kills (unknown)."""
+    record = store.get_json("checks/wards.json") or {}
+    record.setdefault("games", {})
+    record.setdefault("credited", {})
     todo: dict[str, list[tuple[int, int]]] = {}
     for match_id in sorted(parsed & set(sampled)):
         for account, hero in sampled[match_id]:
-            if f"{match_id}:{hero}" not in record["games"]:
+            if f"{match_id}:{hero}" not in record["credited"]:
                 todo.setdefault(account, []).append((match_id, hero))
     checked = 0
     for account, games in sorted(todo.items()):
@@ -495,16 +501,27 @@ def check_wards(*, store: Any, sampled: dict[int, Any], parsed: set[int], http: 
             except (httpx.HTTPError, ValueError, StratzError) as error:
                 print(f"Ward check failed for {account} ({error})")
                 continue
-            theirs = {game["id"]: ((game.get("players") or [{}])[0].get("stats") or {}).get("wards")
+            theirs = {game["id"]: (game, ((game.get("players") or [{}])[0].get("stats") or {}))
                       for game in (data.get("player") or {}).get("matches") or []}
             for match_id, hero in batch:
-                ours = ((store.get_json(f"parsed/{match_id}.json") or {}).get("players") or {}).get(str(hero))
-                if ours is None or theirs.get(match_id) is None:
+                key = f"{match_id}:{hero}"
+                result = store.get_json(f"parsed/{match_id}.json") or {}
+                ours = (result.get("players") or {}).get(str(hero))
+                if ours is None:
                     continue
-                counts = [len(ours["wards"]) // 3, len([ward for ward in theirs[match_id] if ward.get("type") in (0, 1)])]
-                record["games"][f"{match_id}:{hero}"] = counts
-                if counts[0] != counts[1]:
-                    print(f"Ward count differs for {match_id} hero {hero}: ours {counts[0]}, STRATZ {counts[1]}")
+                game, stats = theirs.get(match_id, ({}, {}))
+                if game.get("parsedDateTime"):
+                    ours["dewards"], ours["dewards_source"] = stratz_dewards(stats.get("wardDestruction") or []), "stratz"
+                    if ours.get("wards") is not None:
+                        counts = [len(ours["wards"]) // 3, len([ward for ward in stats.get("wards") or [] if ward.get("type") in (0, 1)])]
+                        record["games"][key] = counts
+                        if counts[0] != counts[1]:
+                            print(f"Ward count differs for {match_id} hero {hero}: ours {counts[0]}, STRATZ {counts[1]}")
+                else:
+                    ours["dewards"] = None
+                    ours.pop("dewards_source", None)
+                store.put_json(f"parsed/{match_id}.json", result)
+                record["credited"][key] = 1
                 checked += 1
     store.put_json("checks/wards.json", record)
     return checked

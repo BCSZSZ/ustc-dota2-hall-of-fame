@@ -146,17 +146,12 @@ def from_replay(entries: Iterable[dict[str, Any]], hero_keys: dict[str, str] | N
     key_of = {slot: hero_keys.get(str(hero)) for slot, hero in heroes.items()}
     wards: dict[int, list[float]] = {}
     lives: dict[int, list[list[Any]]] = {}
-    dewards: dict[int, list[int]] = {}
     for handle, (owner, kind, time, x, y) in placed.items():
         wards.setdefault(owner, []).extend(_ward(kind, x, y))
         gone = left.get(handle)
         life = round(gone[0] - time) if gone and gone[0] is not None and time is not None else None
         destroyed = life is not None and life < FULL_WARD_SECONDS[kind] - WARD_GRACE
         lives.setdefault(owner, []).append([kind, time, life, int(destroyed)])
-        if destroyed:
-            killer = next((slot for slot, key in key_of.items() if key and key == gone[1]), None)
-            if killer is not None and radiant_of.get(killer) != radiant_of.get(owner):
-                dewards.setdefault(killer, [0, 0])[kind] += 1
     players = {}
     for slot, hero in sorted(heroes.items()):
         final = last.get(slot, {})
@@ -167,8 +162,9 @@ def from_replay(entries: Iterable[dict[str, Any]], hero_keys: dict[str, str] | N
             "phases": [_flatten(counter) for counter in phases.get(slot, [Counter(), Counter(), Counter()])],
             "wards": wards.get(slot, []),
             "ward_life": lives.get(slot, []),
-            # Ward kills are matched to heroes by unit name: unknown, not zero, without it.
-            "dewards": dewards.get(slot, [0, 0]) if key_of.get(slot) else None,
+            # Ward kills count the way the game pays the bounty (to whoever provided the true sight), which only
+            # STRATZ records; the STRATZ job fills them in later.
+            "dewards": None,
             "deaths": deaths.get(slot, []),
             "lane": lane_summary(slot, lane_of, at10, radiant_of),
             "fight": fight,
@@ -202,6 +198,12 @@ def _stratz_lane(player: dict[str, Any]) -> str | None:
     if lane in ("SAFE_LANE", "OFF_LANE"):
         return "bot" if (lane == "SAFE_LANE") == bool(player.get("isRadiant")) else "top"
     return None
+
+
+def stratz_dewards(destroyed: Iterable[dict[str, Any]]) -> list[int]:
+    """Enemy [observer, sentry] wards a player was paid the bounty for, from STRATZ's wardDestruction (isWard: observer)."""
+    destroyed = list(destroyed)
+    return [sum(1 for ward in destroyed if ward.get("isWard")), sum(1 for ward in destroyed if not ward.get("isWard"))]
 
 
 def from_stratz_game(me: dict[str, Any], everyone: list[dict[str, Any]], duration: int,
@@ -240,7 +242,8 @@ def from_stratz_game(me: dict[str, Any], everyone: list[dict[str, Any]], duratio
         "phases": from_stratz(events, duration) if events else None,
         "wards": wards_from_stratz(stats.get("wards") or []),
         "ward_life": None,
-        "dewards": [sum(1 for ward in destroyed if ward.get("isWard")), sum(1 for ward in destroyed if not ward.get("isWard"))],
+        "dewards": stratz_dewards(destroyed),
+        "dewards_source": "stratz",
         "deaths": [[death["time"], death["positionX"], death["positionY"], None] for death in stats.get("deathEvents") or []
                    if death.get("positionX") is not None],
         "lane": lane_summary(mine, lane_of, tenth, radiant_of, role_of) if mine is not None else None,
@@ -357,7 +360,8 @@ def aggregate(record: dict[str, Any], results: dict[int, dict[str, Any]], now_is
             vision = bucket["vision"]
             vision.add("obs", sum(1 for index in range(0, len(wards), 3) if wards[index] == 0))
             vision.add("sen", sum(1 for index in range(0, len(wards), 3) if wards[index] == 1))
-        if player.get("dewards") is not None:
+        # Only bounty-credited ward kills (STRATZ) count; earlier parses counted the killing blow instead.
+        if player.get("dewards") is not None and player.get("dewards_source") == "stratz":
             bucket["vision"].add("dewards", sum(player["dewards"]))
         observers = [ward for ward in player.get("ward_life") or [] if ward[0] == 0 and ward[2] is not None]
         if player.get("ward_life") is not None and observers:

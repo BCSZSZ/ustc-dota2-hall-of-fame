@@ -207,7 +207,7 @@ function visionTable(entries) {
     ["场均真眼", "sen", (n) => fixed(value(n, "sen"))],
     ["假眼平均存活", "obs_life", (n) => clockText(value(n, "obs_life")), "只有录像有存活时间；没插假眼的比赛不计"],
     ["假眼被排率", "obs_lost", (n) => share(value(n, "obs_lost")), "不到满时长（6 分钟）就消失的比例"],
-    ["场均排眼", "dewards", (n) => fixed(value(n, "dewards")), "排掉对方的假眼和真眼"],
+    ["场均排眼", "dewards", (n) => fixed(value(n, "dewards")), "排掉对方的假眼和真眼，按游戏发赏金的规则计（给提供真实视野的人）；只有 STRATZ 有这项记录，STRATZ 没解析的比赛不计"],
   ]);
 }
 

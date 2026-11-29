@@ -237,3 +237,28 @@ def test_errors_are_retried_then_handed_to_stratz() -> None:
     assert store.objects["state/4.json"] == {"errors": 1, "next": "2026-12-01T14:00:00Z"}
     handlers.record_error(store, 4, NOW)
     assert handlers.record_error(store, 4, NOW) == "handed to STRATZ" and store.objects["state/4.json"]["route"] == "stratz"
+
+
+def test_ward_check_records_stratz_bounty_credited_ward_kills() -> None:
+    store, calls = Store(), []
+    stats = {"players": {"7": {"matches": [[1, 1, 5], [2, 1, 5]]}}}
+    store.put_json("parsed/1.json", {"positions": "replay", "players": {"5": {"radiant": True, "wards": [0, 1, 1], "dewards": None}}})
+    store.put_json("parsed/2.json", {"positions": "replay", "players": {"5": {"radiant": True, "wards": [], "dewards": [3, 0]}}})
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content)["variables"])
+        return httpx.Response(200, json={"data": {"player": {"matches": [
+            {"id": 1, "parsedDateTime": 1, "players": [{"heroId": 5, "stats": {"wards": [{"type": 0}],
+                                                                          "wardDestruction": [{"isWard": True}, {"isWard": False}]}}]},
+            {"id": 2, "parsedDateTime": None, "players": [{"heroId": 5, "stats": {"wards": [], "wardDestruction": []}}]}]}}})
+    checked = handlers.check_wards(store=store, sampled={1: [("7", 5)], 2: [("7", 5)]}, parsed={1, 2},
+                                   http=httpx.Client(transport=httpx.MockTransport(handle)), budget_left=lambda: 600)
+    assert checked == 2 and calls == [{"a": 7, "ids": [1, 2]}]
+    first = store.objects["parsed/1.json"]["players"]["5"]
+    assert first["dewards"] == [1, 1] and first["dewards_source"] == "stratz"
+    # STRATZ never parsed game 2: its ward kills are unknown, and the earlier killing-blow count is dropped.
+    assert store.objects["parsed/2.json"]["players"]["5"]["dewards"] is None
+    assert store.objects["checks/wards.json"]["games"] == {"1:5": [1, 1]}
+    handlers.check_wards(store=store, sampled={1: [("7", 5)], 2: [("7", 5)]}, parsed={1, 2},
+                         http=httpx.Client(transport=httpx.MockTransport(handle)), budget_left=lambda: 600)
+    assert len(calls) == 1  # each game is credited once

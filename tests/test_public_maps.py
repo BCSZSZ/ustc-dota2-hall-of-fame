@@ -34,7 +34,8 @@ def test_replay_extraction_covers_phases_wards_lanes_items_and_fights() -> None:
     shaman = result["27"]
     assert shaman["radiant"] is True and shaman["phases"] == [[18, 18, 1], [18, 18, 1], [19, 18, 1]]
     antimage, beastmaster = result["1"], result["38"]
-    assert antimage["items"] == [["bfury", 500]] and antimage["dewards"] == [1, 0]
+    # Ward kills are paid to whoever provided the true sight, which the replay cannot tell: STRATZ fills them in.
+    assert antimage["items"] == [["bfury", 500]] and antimage["dewards"] is None
     assert antimage["lane"] == {"lane": "bot", "lh": 40, "dn": 5, "gold": 4000, "xp": 3000, "core": True,
                                 "opp_lh": 30, "opp_dn": 2, "opp_gold": 3000, "opp_xp": 2500, "result": "W", "lane_diff": 1000}
     assert beastmaster["radiant"] is False and beastmaster["lane"]["result"] == "L"
@@ -44,10 +45,10 @@ def test_replay_extraction_covers_phases_wards_lanes_items_and_fights() -> None:
     assert beastmaster["fight"]["smokes"] == 1 and antimage["fight"]["smokes"] == 0
 
 
-def test_replay_numbers_that_need_a_hero_name_are_unknown_without_one() -> None:
+def test_smokes_need_a_hero_name() -> None:
     entries = [interval(0, 0, 100, 100, 27), interval(0, 600, 100, 100, 27)]
     shaman = from_replay(entries, {}, set())["27"]
-    assert shaman["dewards"] is None and shaman["fight"]["smokes"] is None
+    assert shaman["fight"]["smokes"] is None
 
 
 def test_stratz_positions_are_split_into_phases_and_hold_until_the_next_event() -> None:
