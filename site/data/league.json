@@ -6,12 +6,12 @@
     "tier": "excluded",
     "banner": ""
   },
-  "generated_at_utc": "2026-11-29T14:44:13.808313+00:00",
+  "generated_at_utc": "2026-11-29T15:05:16.440704+00:00",
   "time_zone": "Asia/Tokyo",
   "source": "OpenDota public API",
   "metadata": {
-    "match_ids_returned": 33,
-    "matches_available": 28,
+    "match_ids_returned": 34,
+    "matches_available": 29,
     "season_start_utc": "2026-09-12T15:00:00+00:00",
     "core_roster_seed_end_utc": "2026-11-26T15:00:00+00:00",
     "excluded_before_season": 4,
@@ -2060,6 +2060,75 @@
           "personaname": "乌拉",
           "player_slot": 132,
           "hero_id": 35
+        }
+      ]
+    },
+    {
+      "match_id": 9110612233,
+      "league_id": 19224,
+      "start_time": 1795960086,
+      "duration": 3062,
+      "radiant_win": true,
+      "players": [
+        {
+          "account_id": 255076729,
+          "personaname": "Stellaris",
+          "player_slot": 0,
+          "hero_id": 111
+        },
+        {
+          "account_id": 372120492,
+          "personaname": "volatil",
+          "player_slot": 1,
+          "hero_id": 83
+        },
+        {
+          "account_id": 193915131,
+          "personaname": "水上由岐",
+          "player_slot": 2,
+          "hero_id": 74
+        },
+        {
+          "account_id": 349137353,
+          "personaname": "巳亥未卯戌子酉午巳",
+          "player_slot": 3,
+          "hero_id": 8
+        },
+        {
+          "account_id": 883819932,
+          "personaname": "被狼认可的牧羊人",
+          "player_slot": 4,
+          "hero_id": 85
+        },
+        {
+          "account_id": 243513067,
+          "personaname": "别信我发的链接和图片",
+          "player_slot": 128,
+          "hero_id": 98
+        },
+        {
+          "account_id": 292823960,
+          "personaname": "最上30",
+          "player_slot": 129,
+          "hero_id": 35
+        },
+        {
+          "account_id": 283531458,
+          "personaname": "乌拉",
+          "player_slot": 130,
+          "hero_id": 13
+        },
+        {
+          "account_id": 1007302804,
+          "personaname": "飞鞋计划",
+          "player_slot": 131,
+          "hero_id": 88
+        },
+        {
+          "account_id": 135794101,
+          "personaname": "飛靴点金聖劍の神！薇苒沈次郎です",
+          "player_slot": 132,
+          "hero_id": 68
         }
       ]
     }
