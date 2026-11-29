@@ -1,11 +1,25 @@
 // Player page: player.html?id=<account_id>[&from=YYYY-MM-DD&to=YYYY-MM-DD].
 
+import { leagueEntries, positionMaps } from "./heatmaps.js?v=1";
+import { positionProfile } from "./matchmaker-model.js?v=12";
 import { laneSection } from "./positions.js?v=5";
 import {
   LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, kda,
   loadData, matchHref, meanOf, playerName, playerSummary, publicHeroPool, rate, record, rounded, scoreText, scoreTip, section,
   smoothed, sortableTable, state, statCard, titleChip, visibleMatches,
 } from "./stats-core.js?v=23";
+
+const TABS = { league: "联赛", public: "常规比赛" };
+let tab = new URLSearchParams(location.hash.slice(1)).get("tab") === "public" ? "public" : "league";
+
+// Filled in once the heatmap files are read; the section stays in place across redraws.
+function leagueMaps(games) {
+  const body = el("div", {}, el("p", { class: "draft-meta" }, "正在读取录像热力图……"));
+  leagueEntries(games).then((entries) => {
+    body.replaceChildren(entries.length ? positionMaps(el, entries) : el("p", { class: "draft-meta" }, "这些比赛还没有号位数据。"));
+  });
+  return section("位置与眼位", "按这名选手在所选时间内每场打的号位分开统计，没有场数下限。位置是本站解析的录像里整局每秒的位置，只计存活时间；眼位是 OpenDota 解析的插眼位置。夜魇方的比赛绕地图中心翻转，全部按天辉视角（基地在左下）显示。", body);
+}
 
 function playerDetail(games, matches) {
   const everyone = matches.flatMap((match) => match.players);
@@ -38,6 +52,7 @@ function playerDetail(games, matches) {
       { key: "gold10", label: "10 分钟经济", value: (row) => averageOf(row.games, "gold10") ?? -1, render: (row) => rounded(averageOf(row.games, "gold10")), align: "num" },
       { key: "gpm", label: "GPM", value: (row) => averageOf(row.games, "gpm") ?? -1, render: (row) => rounded(averageOf(row.games, "gpm")), align: "num" },
     ], [...heroes.values()], "games")),
+    leagueMaps(games),
     section("比赛记录", null, el("div", { class: "table-scroll" }, el("table", { class: "data-table" },
       el("thead", {}, el("tr", {}, ["结果", "时间", "英雄", "评分", "称号", "位置", "K/D/A", "10 分钟经济", "对线", ""].map((label) => el("th", { scope: "col" }, label)))),
       el("tbody", {}, [...games].reverse().map((game) => el("tr", {},
@@ -51,6 +66,49 @@ function playerDetail(games, matches) {
         el("td", { class: "num" }, rounded(game.player.gold10 ?? null)),
         el("td", { class: "num" }, game.player.lane ? el("span", { class: `lane lane-${game.player.lane}` }, LANE_TEXT[game.player.lane]) : "—"),
         el("td", {}, el("a", { href: matchHref(game.match.match_id) }, "查看比赛")))))))));
+}
+
+// ---------- 常规比赛 ----------
+
+function publicOverview(accountId) {
+  const stats = state.publicStats[accountId];
+  if (!stats?.games) return null;
+  const profile = positionProfile(state.ladder.get(accountId));
+  const rows = [1, 2, 3, 4, 5].map((position) => {
+    const [games, wins] = stats.positions?.[position] ?? [0, 0];
+    return { position, games, wins, slot: profile?.[position - 1] ?? null };
+  });
+  const sources = Object.entries(stats.sources ?? {}).filter(([, count]) => count).map(([name, count]) => `${name === "stratz" ? "STRATZ" : "OpenDota"} ${count} 场`).join("，");
+  return section(`最近 ${stats.games} 场常规比赛`, `${stats.since} 起，一年内天梯和非天梯的常规比赛（10 分钟以上，能判断号位）。号位来源：${sources || "—"}。不随上面的时间范围变化。`,
+    el("div", {},
+      el("div", { class: "table-scroll" }, el("table", { class: "data-table" },
+        el("thead", {}, el("tr", {}, ["号位", "场次", "胜负", "胜率", "MMR"].map((label) => el("th", { scope: "col" }, label)))),
+        el("tbody", {}, rows.map((row) => el("tr", {},
+          el("td", {}, `${row.position} 号位`),
+          el("td", { class: "num" }, row.games),
+          el("td", { class: "num" }, row.games ? record(row.wins, row.games) : "—"),
+          el("td", { class: "num" }, row.games ? rate(row.wins, row.games) : "—"),
+          el("td", { class: "num" }, row.slot ? `${rounded(row.slot.rating)}${row.slot.rare ? "（少打）" : ""}` : "—")))))),
+      stats.heroes?.length ? el("div", { class: "public-heroes" }, el("span", { class: "draft-meta" }, "最常用："),
+        stats.heroes.map(([id, games, wins]) => el("span", { class: "pc-hero", title: `${hero(id).name} ${record(wins, games)}` },
+          heroIcon(id), el("small", {}, `${games} 场`)))) : null));
+}
+
+function publicPanel(accountId) {
+  const parts = [publicOverview(accountId), publicHeroPool(accountId)].filter(Boolean);
+  return parts.length ? parts : [el("p", { class: "draft-meta" }, "还没有这名选手的常规比赛数据。")];
+}
+
+function tabBar(onChange) {
+  return el("div", { class: "stats-tabs player-tabs", role: "tablist", "aria-label": "数据口径" },
+    Object.entries(TABS).map(([name, label]) => el("button", {
+      type: "button", role: "tab", "aria-selected": String(name === tab),
+      onclick: () => {
+        tab = name;
+        history.replaceState(null, "", `${location.search}#${new URLSearchParams({ tab })}`);
+        onChange();
+      },
+    }, label)));
 }
 
 async function load() {
@@ -77,14 +135,17 @@ async function load() {
     const matches = visibleMatches();
     const games = gamesOf(accountId, matches);
     status.textContent = `所选时间内 ${games.length} 场 · 全部 ${gamesOf(accountId, state.matches).length} 场 · 时间为日本时间`;
-    // The head and the public hero pool show even without league games in the range.
-    page.replaceChildren(...[
+    // The time range only applies to league games.
+    document.querySelector("#rangeControls").hidden = tab !== "league";
+    const body = tab === "league"
+      ? [games.length ? playerDetail(games, matches)
+        : el("p", { class: "draft-meta" }, gamesOf(accountId, state.matches).length ? "所选时间内没有这名选手的联赛比赛。" : "这名选手还没有打过联赛。")]
+      : publicPanel(accountId);
+    page.replaceChildren(
       el("div", { class: "player-card open player-page-head" },
         el("div", { class: "player-card-head" }, playerSummary(accountId, games, averageDims(matches.flatMap((match) => match.players))))),
-      publicHeroPool(accountId),
-      games.length ? playerDetail(games, matches)
-        : el("p", { class: "draft-meta" }, gamesOf(accountId, state.matches).length ? "所选时间内没有这名选手的联赛比赛。" : "这名选手还没有打过联赛。"),
-    ].filter(Boolean));
+      tabBar(state.rerender),
+      ...body);
   };
   bindRange(state.rerender, { from: params.get("from"), to: params.get("to") });
 }

@@ -2165,3 +2165,71 @@ a.player-card-head {
 .compare-table td {
   padding: 6px 8px;
 }
+
+/* Player page: league / normal-game tabs and per-position heatmaps. */
+.stats-controls[hidden] {
+  display: none;
+}
+
+.player-tabs {
+  margin: 18px 0 4px;
+}
+
+.public-heroes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pos-maps {
+  display: grid;
+  gap: 18px;
+}
+
+.pos-map-block h4 {
+  margin: 0 0 8px;
+  color: var(--red-900);
+}
+
+.pos-map-block h4 small {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.pos-map-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.pos-map {
+  min-width: 0;
+  margin: 0;
+}
+
+.pos-map figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 32px;
+  margin-bottom: 6px;
+}
+
+.pos-map .map-row button {
+  padding: 3px 10px;
+  font-size: 0.8rem;
+}
+
+.pos-map .draft-meta {
+  margin: 6px 0 0;
+}
+
+@media (max-width: 720px) {
+  .pos-map-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

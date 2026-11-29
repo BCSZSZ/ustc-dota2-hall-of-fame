@@ -55,37 +55,27 @@ function heatPalette() {
   return palette;
 }
 
-// Sum seconds per cell for the chosen players and time slices, then draw blurred blobs and colour them by density.
-function drawHeat(context, heat, slots, phase, skipLaning) {
-  const cells = new Map();
-  for (const slot of slots) {
-    const flat = heat.players[slot] || [];
-    for (let index = 0; index < flat.length; index += 4) {
-      const start = flat[index] * heat.phase_seconds;
-      if (phase !== "all" && Math.floor(start / 600) !== phase) continue;
-      if (skipLaning && start < LANING_SECONDS) continue;
-      const key = flat[index + 1] * 1000 + flat[index + 2];
-      cells.set(key, (cells.get(key) || 0) + flat[index + 3]);
-    }
-  }
-  if (!cells.size) return 0;
+// Draw per-cell totals (key = column * 1000 + row on a grid of `bin` map cells) as blurred blobs coloured by
+// density on a log scale. `spread` is the blob radius in grid steps.
+function paintCells(context, cells, bin, spread = 1.6) {
+  if (!cells.size) return;
+  const res = context.canvas.width;
   const peak = Math.log1p(Math.max(...cells.values()));
   const layer = document.createElement("canvas");
-  layer.width = layer.height = RES;
+  layer.width = layer.height = res;
   const shadow = layer.getContext("2d");
-  shadow.scale(RES / SIZE, RES / SIZE);
-  const step = (heat.bin / 128) * SIZE;
-  const radius = step * 1.6;
-  for (const [key, seconds] of cells) {
-    const x = 64 + (Math.floor(key / 1000) + 0.5) * heat.bin;
-    const y = 64 + ((key % 1000) + 0.5) * heat.bin;
+  shadow.scale(res / SIZE, res / SIZE);
+  const radius = (bin / 128) * SIZE * spread;
+  for (const [key, value] of cells) {
+    const x = 64 + (Math.floor(key / 1000) + 0.5) * bin;
+    const y = 64 + ((key % 1000) + 0.5) * bin;
     const gradient = shadow.createRadialGradient(px(x), py(y), 0, px(x), py(y), radius);
-    gradient.addColorStop(0, `rgba(0,0,0,${Math.max(0.08, Math.log1p(seconds) / peak)})`);
+    gradient.addColorStop(0, `rgba(0,0,0,${Math.max(0.08, Math.log1p(value) / peak)})`);
     gradient.addColorStop(1, "rgba(0,0,0,0)");
     shadow.fillStyle = gradient;
     shadow.fillRect(px(x) - radius, py(y) - radius, radius * 2, radius * 2);
   }
-  const image = shadow.getImageData(0, 0, RES, RES);
+  const image = shadow.getImageData(0, 0, res, res);
   const colours = heatPalette();
   for (let index = 0; index < image.data.length; index += 4) {
     const alpha = image.data[index + 3];
@@ -98,7 +88,43 @@ function drawHeat(context, heat, slots, phase, skipLaning) {
   }
   shadow.putImageData(image, 0, 0);
   context.drawImage(layer, 0, 0, SIZE, SIZE);
+}
+
+// Sum seconds per cell for the chosen players and time slices, then paint them.
+function drawHeat(context, heat, slots, phase, skipLaning) {
+  const cells = new Map();
+  for (const slot of slots) {
+    const flat = heat.players[slot] || [];
+    for (let index = 0; index < flat.length; index += 4) {
+      const start = flat[index] * heat.phase_seconds;
+      if (phase !== "all" && Math.floor(start / 600) !== phase) continue;
+      if (skipLaning && start < LANING_SECONDS) continue;
+      const key = flat[index + 1] * 1000 + flat[index + 2];
+      cells.set(key, (cells.get(key) || 0) + flat[index + 3]);
+    }
+  }
+  paintCells(context, cells, heat.bin);
   return [...cells.values()].reduce((sum, seconds) => sum + seconds, 0);
+}
+
+// A standalone minimap canvas with one heat layer, for summaries over many games.
+export function heatCanvas(cells, bin, { spread = 1.6, label = "", res = 720 } = {}) {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = res;
+  canvas.className = "map-canvas";
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", label);
+  loadImage().then((image) => {
+    const context = canvas.getContext("2d");
+    context.setTransform(res / SIZE, 0, 0, res / SIZE, 0, 0);
+    if (image) context.drawImage(image, 0, 0, SIZE, SIZE);
+    else {
+      context.fillStyle = "#24332b";
+      context.fillRect(0, 0, SIZE, SIZE);
+    }
+    paintCells(context, cells, bin, spread);
+  });
+  return canvas;
 }
 
 // Opacity follows how much of its full duration the ward stayed up; 90% or more is fully opaque.
