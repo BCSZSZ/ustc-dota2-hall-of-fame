@@ -1,7 +1,7 @@
 // Ward and position heatmaps by position on the player page, summed over many games, Radiant and Dire apart.
 // Cells are keyed column * 1000 + row on a grid of `bin` OpenDota map cells (64-192 on both axes).
 
-import { heatCanvas } from "./map.js?v=6";
+import { heatCanvas } from "./map.js?v=7";
 
 const POSITION_NAMES = { 1: "核心", 2: "中单", 3: "劣势路", 4: "辅助", 5: "硬辅助" };
 const SIDES = [["radiant", "天辉"], ["dire", "夜魇"]];

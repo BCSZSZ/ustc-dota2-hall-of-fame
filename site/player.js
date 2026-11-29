@@ -1,6 +1,6 @@
 // Player page: player.html?id=<account_id>[&from=YYYY-MM-DD&to=YYYY-MM-DD].
 
-import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=4";
+import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=5";
 import { positionProfile } from "./matchmaker-model.js?v=12";
 import { laneSection } from "./positions.js?v=5";
 import {

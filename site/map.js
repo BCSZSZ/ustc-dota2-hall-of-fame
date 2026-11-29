@@ -2,7 +2,13 @@
 // Positions use OpenDota map cells (64-192 on both axes, y pointing north).
 
 
-const MAP_IMAGE = "./img/map/detailed_740.webp";
+// Valve's in-game minimap per patch (Liquipedia copies, cropped to cells 64-192 by aligning them with the 7.40
+// image OpenDota uses). A match uses the map of its patch; views over many matches use the newest.
+const MAPS = [
+  [Date.parse("2026-11-18T21:28:07Z") / 1000, "./img/map/detailed_742.webp"],
+  [Date.parse("2026-03-24T00:50:59Z") / 1000, "./img/map/detailed_741.webp"],
+  [0, "./img/map/detailed_740.webp"],
+];
 export const SIZE = 640;
 // The match page draws the map at full page width, so its canvas uses a finer pixel grid than SIZE.
 const RES = 1440;
@@ -12,23 +18,25 @@ const WARD_NAMES = ["假眼", "真眼"];
 const PALETTE = [[0, "rgba(0,0,255,0)"], [0.25, "#2b6cff"], [0.5, "#00e0ff"], [0.65, "#3dff3d"], [0.82, "#ffe600"], [1, "#ff2200"]];
 
 const heatFiles = new Map();
-let mapImage = null;
+const mapImages = new Map();
 let palette = null;
 
 export const px = (x) => ((x - 64) / 128) * SIZE;
 export const py = (y) => (1 - (y - 64) / 128) * SIZE;
 export const clock = (seconds) => `${seconds < 0 ? "-" : ""}${Math.floor(Math.abs(seconds) / 60)}:${String(Math.abs(seconds) % 60).padStart(2, "0")}`;
 
-export function loadImage() {
-  if (!mapImage) {
-    mapImage = new Promise((resolve) => {
+// The map for a match starting at startTime (seconds), or the newest map without one.
+export function loadImage(startTime = Infinity) {
+  const url = MAPS.find(([since]) => startTime >= since)[1];
+  if (!mapImages.has(url)) {
+    mapImages.set(url, new Promise((resolve) => {
       const image = new Image();
       image.onload = () => resolve(image);
       image.onerror = () => resolve(null);
-      image.src = MAP_IMAGE;
-    });
+      image.src = url;
+    }));
   }
-  return mapImage;
+  return mapImages.get(url);
 }
 
 function loadHeat(matchId) {
@@ -256,7 +264,7 @@ export function matchMap(match, detail, ui) {
 
   async function draw() {
     renderControls();
-    const image = await loadImage();
+    const image = await loadImage(match.start_time);
     const context = canvas.getContext("2d");
     context.setTransform(RES / SIZE, 0, 0, RES / SIZE, 0, 0);
     context.clearRect(0, 0, SIZE, SIZE);

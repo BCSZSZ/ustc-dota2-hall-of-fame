@@ -2,7 +2,7 @@
 // Rows come from data/deaths.json (OpenDota's death log joined with our replay parse); the map snapshot at the
 // moment of a death is read from data/replay/{id}.json when a row is opened.
 
-import { SIZE, clock, loadImage, px, py } from "./map.js?v=6";
+import { SIZE, clock, loadImage, px, py } from "./map.js?v=7";
 
 const REGIONS = { own_base: "己方基地", own_half: "己方半场", river: "河道", enemy_half: "敌方半场", enemy_base: "敌方基地" };
 const LOST = { tower: "塔", barracks: "兵营", ancient: "基地", roshan: "肉山" };
@@ -77,8 +77,8 @@ function drawDots(context, deaths, highlight) {
   }
 }
 
-async function drawBase(canvas) {
-  const image = await loadImage();
+async function drawBase(canvas, startTime) {
+  const image = await loadImage(startTime);
   const context = canvas.getContext("2d");
   context.clearRect(0, 0, SIZE, SIZE);
   if (image) context.drawImage(image, 0, 0, SIZE, SIZE);
@@ -92,7 +92,7 @@ async function drawBase(canvas) {
 async function drawSnapshot(canvas, match, death) {
   const replay = await loadReplay(match.match_id);
   const event = replay?.deaths?.find((entry) => entry.slot === death.slot && entry.t === death.t);
-  const context = await drawBase(canvas);
+  const context = await drawBase(canvas, match.start_time);
   if (!event) {
     drawDots(context, [death], death);
     return false;
@@ -161,7 +161,7 @@ export function deathReview(match, ui) {
       (view.side === "all" || (view.side === "radiant") === radiantSlot(death.slot)) && (!view.aloneOnly || (positioned(death) && isAlone(death))));
 
     async function drawOverview() {
-      const context = await drawBase(canvas);
+      const context = await drawBase(canvas, match.start_time);
       drawDots(context, shown(), null);
       caption.replaceChildren(anyPositioned
         ? "每个点是一次死亡，边框颜色是阵亡方（绿天辉、红夜魇），实心红点是孤立死亡。点表格里的一行，查看那一刻 10 名英雄的位置。"
