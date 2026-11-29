@@ -44,6 +44,12 @@ def test_replay_extraction_covers_phases_wards_lanes_items_and_fights() -> None:
     assert beastmaster["fight"]["smokes"] == 1 and antimage["fight"]["smokes"] == 0
 
 
+def test_replay_numbers_that_need_a_hero_name_are_unknown_without_one() -> None:
+    entries = [interval(0, 0, 100, 100, 27), interval(0, 600, 100, 100, 27)]
+    shaman = from_replay(entries, {}, set())["27"]
+    assert shaman["dewards"] is None and shaman["fight"]["smokes"] is None
+
+
 def test_stratz_positions_are_split_into_phases_and_hold_until_the_next_event() -> None:
     events = [{"time": -30, "x": 70, "y": 70}, {"time": 0, "x": 100, "y": 100}, {"time": 2, "x": 110, "y": 100},
               {"time": 358, "x": 100, "y": 100}]

@@ -167,7 +167,8 @@ def from_replay(entries: Iterable[dict[str, Any]], hero_keys: dict[str, str] | N
             "phases": [_flatten(counter) for counter in phases.get(slot, [Counter(), Counter(), Counter()])],
             "wards": wards.get(slot, []),
             "ward_life": lives.get(slot, []),
-            "dewards": dewards.get(slot, [0, 0]),
+            # Ward kills are matched to heroes by unit name: unknown, not zero, without it.
+            "dewards": dewards.get(slot, [0, 0]) if key_of.get(slot) else None,
             "deaths": deaths.get(slot, []),
             "lane": lane_summary(slot, lane_of, at10, radiant_of),
             "fight": fight,

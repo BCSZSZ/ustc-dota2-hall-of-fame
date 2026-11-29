@@ -170,80 +170,89 @@ const share = (number) => (number === null ? "—" : `${Math.round(number * 100)
 const plus = (number) => (number === null ? "—" : `${number > 0 ? "+" : ""}${Math.round(number)}`);
 const clockText = (seconds) => (seconds === null ? "—" : `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`);
 
-// One table: a row per position with enough games, a column per [label, cell(numbers), title].
+// One table: a row per position with enough games, a column per [label, key, cell(numbers), note]. Every average
+// counts only the games that have its value, and each cell shows that count: a game missing a figure (no replay,
+// or a source without it) is left out of both the numerator and the denominator.
 function numbersTable(entries, group, columns) {
-  return el("div", { class: "table-scroll" }, el("table", { class: "data-table" },
-    el("thead", {}, el("tr", {}, ["号位", "场次", ...columns.map(([label]) => label)].map((label) => el("th", { scope: "col" }, label)))),
+  return el("div", { class: "table-scroll" }, el("table", { class: "data-table numbers-table" },
+    el("thead", {}, el("tr", {}, ["号位", ...columns.map(([label]) => label)].map((label) => el("th", { scope: "col" }, label)))),
     el("tbody", {}, entries.map((entry) => {
       const numbers = entry.numbers[group];
-      const games = Math.max(0, ...Object.values(numbers ?? {}).map(([, count]) => count));
       return el("tr", {},
         el("td", {}, POSITION_LABELS[entry.position]),
-        el("td", { class: "num" }, games),
-        columns.map(([, cell, title]) => el("td", { class: "num", title: title ? title(numbers) : "" }, games ? cell(numbers) : "—")));
+        columns.map(([, key, cell, note]) => {
+          const games = counted(numbers, key);
+          return el("td", { class: "num", title: games ? `${games} 场有这项数据${note ? `；${note}` : ""}` : "没有比赛有这项数据" },
+            games ? cell(numbers) : "—", el("small", { class: "cell-games" }, games ? `${games} 场` : ""));
+        }));
     }))));
 }
 
 function laneTable(entries) {
   return numbersTable(entries, "lane", [
-    ["线优 胜/平/负", (n) => `${share(value(n, "W"))} / ${share(value(n, "D"))} / ${share(value(n, "L"))}`,
-      (n) => `有对位的 ${counted(n, "W")} 场：对线期结束（10:00）时这一路双方经济差超过 10% 算胜或负`],
-    ["10′ 正补", (n) => fixed(value(n, "lh"))],
-    ["对位正补差", (n) => plus(value(n, "d_lh")), (n) => `${counted(n, "d_lh")} 场有对位`],
-    ["10′ 经济", (n) => fixed(value(n, "gold"), 0)],
-    ["对位经济差", (n) => plus(value(n, "d_gold"))],
-    ["对位经验差", (n) => plus(value(n, "d_xp")), (n) => `${counted(n, "d_xp")} 场（STRATZ 的比赛没有经验）`],
-    ["打野", (n) => share(value(n, "jungle"))],
+    ["线优 胜/平/负", "W", (n) => `${share(value(n, "W"))} / ${share(value(n, "D"))} / ${share(value(n, "L"))}`,
+      "对线期结束（10:00）时这一路双方经济差超过 10% 算胜或负"],
+    ["10′ 正补", "lh", (n) => fixed(value(n, "lh"))],
+    ["对位正补差", "d_lh", (n) => plus(value(n, "d_lh"))],
+    ["10′ 经济", "gold", (n) => fixed(value(n, "gold"), 0)],
+    ["对位经济差", "d_gold", (n) => plus(value(n, "d_gold"))],
+    ["对位经验差", "d_xp", (n) => plus(value(n, "d_xp")), "只有录像有经验"],
+    ["打野", "jungle", (n) => share(value(n, "jungle"))],
   ]);
 }
 
 function visionTable(entries) {
   return numbersTable(entries, "vision", [
-    ["场均假眼", (n) => fixed(value(n, "obs"))],
-    ["场均真眼", (n) => fixed(value(n, "sen"))],
-    ["假眼平均存活", (n) => clockText(value(n, "obs_life")), (n) => `${counted(n, "obs_life")} 场有存活时间（只有录像有）`],
-    ["假眼被排率", (n) => share(value(n, "obs_lost")), (n) => "不到满时长（6 分钟）就消失的比例"],
-    ["场均排眼", (n) => fixed(value(n, "dewards")), (n) => "排掉对方的假眼和真眼"],
+    ["场均假眼", "obs", (n) => fixed(value(n, "obs"))],
+    ["场均真眼", "sen", (n) => fixed(value(n, "sen"))],
+    ["假眼平均存活", "obs_life", (n) => clockText(value(n, "obs_life")), "只有录像有存活时间；没插假眼的比赛不计"],
+    ["假眼被排率", "obs_lost", (n) => share(value(n, "obs_lost")), "不到满时长（6 分钟）就消失的比例"],
+    ["场均排眼", "dewards", (n) => fixed(value(n, "dewards")), "排掉对方的假眼和真眼"],
   ]);
 }
 
 function deathTable(entries) {
   return numbersTable(entries, "deaths", [
-    ["场均死亡", (n) => fixed(value(n, "deaths"))],
-    ["前 10 分钟死亡", (n) => fixed(value(n, "early"))],
-    ["单独被抓", (n) => share(value(n, "alone")), (n) => `${counted(n, "alone")} 场有记录（只有录像有）：死时 1200 码内没有队友的比例`],
+    ["场均死亡", "deaths", (n) => fixed(value(n, "deaths"))],
+    ["前 10 分钟死亡", "early", (n) => fixed(value(n, "early"))],
+    ["单独被抓", "alone", (n) => share(value(n, "alone")), "死时 1200 码内没有队友的比例；只有录像有，没死的比赛不计"],
   ]);
 }
 
 function fightTable(entries) {
   return numbersTable(entries, "fight", [
-    ["参战率", (n) => share(value(n, "teamfight_participation")), (n) => `${counted(n, "teamfight_participation")} 场（只有录像有）`],
-    ["拉野", (n) => fixed(value(n, "camps_stacked"))],
-    ["神符", (n) => fixed(value(n, "rune_pickups"))],
-    ["开雾", (n) => fixed(value(n, "smokes")), (n) => `${counted(n, "smokes")} 场（只有录像有）`],
-    ["晕眩（秒）", (n) => fixed(value(n, "stuns"), 0)],
-    ["肉山", (n) => fixed(value(n, "roshans_killed"), 2)],
+    ["参战率", "teamfight_participation", (n) => share(value(n, "teamfight_participation")), "只有录像有"],
+    ["拉野", "camps_stacked", (n) => fixed(value(n, "camps_stacked"))],
+    ["神符", "rune_pickups", (n) => fixed(value(n, "rune_pickups"))],
+    ["开雾", "smokes", (n) => fixed(value(n, "smokes")), "只有录像有"],
+    ["晕眩（秒）", "stuns", (n) => fixed(value(n, "stuns"), 0), "只有录像有"],
+    ["肉山", "roshans_killed", (n) => fixed(value(n, "roshans_killed"), 2), "只有录像有"],
   ]);
 }
 
-// Each of the player's most played heroes: average first purchase of major items against every league player's
-// games on that hero.
+// Each of the player's most played heroes: average first purchase of major items against the other league players'
+// games on that hero (the pooled benchmark minus this player's own games), shown when others bought it 3+ times.
+const OTHERS_MIN = 3;
 function itemSection(heroes, benchmarks) {
   const played = Object.entries(heroes).filter(([, entry]) => entry.games >= 3).sort((left, right) => right[1].games - left[1].games).slice(0, 5);
   if (!played.length) return el("p", { class: "draft-meta" }, "没有打过 3 场以上的英雄。");
   return el("div", { class: "item-timings" }, played.map(([id, entry]) => {
     const rows = Object.entries(entry.items).filter(([, [count]]) => count >= 2)
-      .map(([key, [count, total]]) => ({ key, count, mean: total / count, league: benchmarks[id]?.[key] }))
+      .map(([key, [count, total]]) => {
+        const pooled = benchmarks[id]?.[key];
+        const others = pooled ? [pooled[0] - count, pooled[1] - total] : null;
+        return { key, count, mean: total / count, others: others && others[0] >= OTHERS_MIN ? others : null };
+      })
       .sort((left, right) => left.mean - right.mean).slice(0, 8);
     return el("article", { class: "item-hero" },
       el("h4", {}, heroLabel(Number(id)), el("small", {}, ` · ${entry.games} 场`)),
       rows.length ? el("ul", {}, rows.map((row) => {
-        const league = row.league ? row.league[1] / row.league[0] : null;
+        const league = row.others ? row.others[1] / row.others[0] : null;
         const gap = league === null ? null : row.mean - league;
-        return el("li", { title: `${row.count} 场买过；全体联赛选手 ${row.league?.[0] ?? 0} 场` },
+        return el("li", { title: `${row.count} 场买过；其他联赛选手 ${row.others?.[0] ?? "不足 3"} 场` },
           itemLabel(row.key), el("strong", {}, clockText(row.mean)),
           el("small", { class: gap === null ? "" : gap <= 0 ? "faster" : "slower" },
-            league === null ? "" : `联赛 ${clockText(league)}（${gap <= 0 ? "快" : "慢"} ${clockText(Math.abs(gap))}）`));
+            `${row.count} 场` + (league === null ? "" : ` · 其他选手 ${clockText(league)}（${gap <= 0 ? "快" : "慢"} ${clockText(Math.abs(gap))}）`)));
       })) : el("p", { class: "draft-meta" }, "没有买过两次以上的核心装备。"));
   }));
 }
@@ -274,11 +283,12 @@ function publicReplaySections(accountId) {
     }
     body.replaceChildren(positionMaps(el, entries));
     extra.replaceChildren(
+      el("p", { class: "draft-meta" }, "下面每一格只统计有这项数据的比赛，分子分母都不计入缺数据的比赛（例如录像已删、或来源没有这一项）；数字下的“N 场”就是这一格用到的比赛数。"),
       section("对线", "对线期按 10:00 的数据统计。对位：同一路对面的核心对核心、辅助对辅助（一路里正补多的算核心；STRATZ 的比赛用它的分路和角色）。", laneTable(entries)),
       section("视野", "眼位数量来自 OpenDota、本站解析或 STRATZ；存活时间和被排只有录像里有。", visionTable(entries)),
       section("死亡", null, deathTable(entries)),
       section("团战与资源", "参战率、开雾、晕眩和肉山只有本站解析的录像有；拉野和神符 STRATZ 也有。", fightTable(entries)),
-      section("出装节奏", "最常用英雄的核心装备平均第一次购买时间，和全体联赛选手常规比赛里同一英雄的平均时间比较。只列买过两次以上的。", itemSection(data.heroes ?? {}, benchmarks)));
+      section("出装节奏", "最常用英雄的核心装备平均第一次购买时间，和其他联赛选手常规比赛里同一英雄的平均时间比较（其他人买过 3 次以上才比）。只列自己买过两次以上的。", itemSection(data.heroes ?? {}, benchmarks)));
   });
   return [section("位置、眼位与死亡", null, el("div", {}, note, body)), extra];
 }

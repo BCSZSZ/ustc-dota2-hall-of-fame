@@ -2335,3 +2335,10 @@ a.player-card-head {
 .item-hero li small.slower {
   color: var(--red-800);
 }
+
+.numbers-table td.num .cell-games {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
