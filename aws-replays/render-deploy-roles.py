@@ -3,6 +3,8 @@
 GitHubDeployRole: assumed by this repository's main-branch workflows through the account's existing GitHub OIDC
 provider; it can push to the heatmap image repository, update the ustc-dota2-heatmaps stack and hand that stack
 the execution role. ExecutionRole: assumed by CloudFormation only, limited to resources named after the stack.
+FunctionBoundary: the most the Lambda role can ever do. The execution role may only create or change that role
+with this boundary attached, so a template pushed through GitHub cannot grant itself more than the batch needs.
 """
 
 import json
@@ -17,11 +19,27 @@ def sub(text: str) -> dict:
 
 named = lambda service, kind: sub(f"arn:aws:{service}:${{AWS::Region}}:${{AWS::AccountId}}:{kind}{STACK}-*")
 
+FUNCTION_ROLE = sub(f"arn:aws:iam::${{AWS::AccountId}}:role/{STACK}-FunctionRole-*")
+BOUNDARY = {"iam:PermissionsBoundary": {"Ref": "FunctionBoundary"}}
+
 template = {
     "AWSTemplateFormatVersion": "2010-09-09",
     "Description": "USTC Dota 2 hall of fame: GitHub Actions deploy roles for the heatmap stack",
     "Parameters": {"RepositoryName": {"Type": "String", "Description": "The heatmap stack's ECR repository name"}},
     "Resources": {
+        "FunctionBoundary": {"Type": "AWS::IAM::ManagedPolicy", "Properties": {
+            "Description": "Upper bound for the heatmap Lambdas' role",
+            "PolicyDocument": {"Version": "2012-10-17", "Statement": [
+                {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:ListBucket"],
+                 "Resource": [sub(f"arn:aws:s3:::{STACK}-*"), sub(f"arn:aws:s3:::{STACK}-*/*")]},
+                {"Effect": "Allow", "Action": ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:GetQueueAttributes"],
+                 "Resource": named("sqs", "")},
+                {"Effect": "Allow", "Action": "ssm:GetParameter",
+                 "Resource": sub("arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/ustc-dota2/*")},
+                {"Effect": "Allow", "Action": "kms:Decrypt", "Resource": "*",
+                 "Condition": {"StringEquals": {"kms:ViaService": sub("ssm.${AWS::Region}.amazonaws.com")}}},
+                {"Effect": "Allow", "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"], "Resource": "*"},
+            ]}}},
         "ExecutionRole": {"Type": "AWS::IAM::Role", "Properties": {
             "AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [{
                 "Effect": "Allow", "Principal": {"Service": "cloudformation.amazonaws.com"}, "Action": "sts:AssumeRole"}]},
@@ -36,12 +54,15 @@ template = {
                 {"Effect": "Allow", "Action": "events:*", "Resource": named("events", "rule/")},
                 {"Effect": "Allow", "Action": "logs:*", "Resource": [named("logs", "log-group:/aws/lambda/"),
                                                                      sub(f"arn:aws:logs:${{AWS::Region}}:${{AWS::AccountId}}:log-group:/aws/lambda/{STACK}-*:*")]},
-                {"Effect": "Allow", "Action": ["iam:GetRole", "iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole",
-                                               "iam:UpdateAssumeRolePolicy", "iam:PutRolePolicy", "iam:GetRolePolicy",
-                                               "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
-                                               "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:TagRole",
-                                               "iam:UntagRole", "iam:PassRole"],
-                 "Resource": sub(f"arn:aws:iam::${{AWS::AccountId}}:role/{STACK}-*")},
+                # Only the Lambda role, and only with the boundary on it.
+                {"Effect": "Allow", "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy",
+                                               "iam:PutRolePermissionsBoundary"],
+                 "Resource": FUNCTION_ROLE, "Condition": {"StringEquals": BOUNDARY}},
+                {"Effect": "Allow", "Action": ["iam:GetRole", "iam:DeleteRole", "iam:UpdateRole", "iam:GetRolePolicy",
+                                               "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:ListRolePolicies",
+                                               "iam:ListAttachedRolePolicies", "iam:TagRole", "iam:UntagRole", "iam:PassRole"],
+                 "Resource": FUNCTION_ROLE},
+                {"Effect": "Deny", "Action": ["iam:DeleteRolePermissionsBoundary", "iam:UpdateAssumeRolePolicy"], "Resource": "*"},
                 {"Effect": "Allow", "Action": ["logs:DescribeLogGroups", "sqs:ListQueues", "events:ListRules", "events:DescribeRule",
                                                "lambda:GetFunction", "s3:ListAllMyBuckets", "ecr:DescribeRepositories",
                                                "ssm:GetParameters"], "Resource": "*"},
@@ -72,6 +93,7 @@ template = {
     "Outputs": {
         "GitHubDeployRoleArn": {"Value": {"Fn::GetAtt": ["GitHubDeployRole", "Arn"]}},
         "ExecutionRoleArn": {"Value": {"Fn::GetAtt": ["ExecutionRole", "Arn"]}},
+        "FunctionBoundaryArn": {"Value": {"Ref": "FunctionBoundary"}},
     },
 }
 

@@ -63,8 +63,11 @@ template = {
         "SiteOrigin": {"Type": "String", "Default": "https://bcszsz.github.io"},
         "OpenDotaKeyParameter": {"Type": "String", "Default": "/ustc-dota2/opendota-api-key"},
         "StratzTokenParameter": {"Type": "String", "Default": "/ustc-dota2/stratz-token"},
+        "FunctionPermissionsBoundary": {"Type": "String", "Default": "",
+                                        "Description": "FunctionBoundaryArn from the ustc-dota2-heatmaps-deploy stack"},
     },
-    "Conditions": {HAS_IMAGE: {"Fn::Not": [{"Fn::Equals": [{"Ref": "ImageUri"}, ""]}]}},
+    "Conditions": {HAS_IMAGE: {"Fn::Not": [{"Fn::Equals": [{"Ref": "ImageUri"}, ""]}]},
+                   "HasBoundary": {"Fn::Not": [{"Fn::Equals": [{"Ref": "FunctionPermissionsBoundary"}, ""]}]}},
     "Resources": {
         "Bucket": {"Type": "AWS::S3::Bucket", "DeletionPolicy": "Retain", "UpdateReplacePolicy": "Retain", "Properties": {
             # Only maps/ is public, through the bucket policy; ACLs stay blocked.
@@ -95,6 +98,7 @@ template = {
             "VisibilityTimeout": 900, "MessageRetentionPeriod": 345600,
             "RedrivePolicy": {"deadLetterTargetArn": {"Fn::GetAtt": ["DeadLetters", "Arn"]}, "maxReceiveCount": 3}}},
         "FunctionRole": {"Type": "AWS::IAM::Role", "Properties": {
+            "PermissionsBoundary": {"Fn::If": ["HasBoundary", {"Ref": "FunctionPermissionsBoundary"}, {"Ref": "AWS::NoValue"}]},
             "AssumeRolePolicyDocument": {"Version": "2012-10-17", "Statement": [{
                 "Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]},
             "ManagedPolicyArns": ["arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"],

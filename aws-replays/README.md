@@ -67,7 +67,10 @@ S3 里的 `replays/` 存成 Glacier Instant Retrieval，180 天后自动删除�
 它用的两个角色在单独的栈 `ustc-dota2-heatmaps-deploy` 里，由 `render-deploy-roles.py` 生成，通过账号里已有的 GitHub OIDC 身份提供方登录，不存长期密钥：
 
 - `GitHubDeployRole`：只有本仓库 main 分支的工作流能用，只能往这个 ECR 仓库推镜像、更新 `ustc-dota2-heatmaps` 栈。
-- `ExecutionRole`：只有 CloudFormation 能用，权限限定在名字以 `ustc-dota2-heatmaps-` 开头的资源上。
+- `ExecutionRole`：只有 CloudFormation 能用，权限限定在名字以 `ustc-dota2-heatmaps-` 开头的资源上。它只能创建和修改 Lambda 的角色，而且必须带上 `FunctionBoundary` 权限边界。
+- `FunctionBoundary`：Lambda 角色的权限上限，最多只能访问这个桶、这个队列、`/ustc-dota2/` 下的 SSM 参数和日志。所以就算有人通过 main 分支推送恶意模板，也拿不到账号里更多的权限。
+
+部署角色栈之后，把它输出的 `FunctionBoundaryArn` 作为 `FunctionPermissionsBoundary` 参数部署一次 `ustc-dota2-heatmaps`，之后的部署会保留这个值。
 
 ```bash
 repo=$(aws --profile personal --region ap-northeast-1 cloudformation describe-stacks --stack-name ustc-dota2-heatmaps \
