@@ -16,7 +16,18 @@ export function addCell(cells, key, value) {
   cells.set(key, (cells.get(key) || 0) + value);
 }
 
-export const emptySide = () => ({ games: 0, heatGames: 0, heat: new Map(), wardGames: 0, wards: [new Map(), new Map()], wardCounts: [0, 0] });
+// Position cells are kept per time phase: laning (0-6 min), midgame (6-20 min) and late game (20 min on).
+export const PHASE_ENDS = [360, 1200];
+export const phaseOf = (seconds) => (seconds < PHASE_ENDS[0] ? 0 : seconds < PHASE_ENDS[1] ? 1 : 2);
+const PHASE_VIEWS = [
+  ["skip", "去掉前 6 分钟", [1, 2]], ["all", "整局", [0, 1, 2]], ["lane", "对线期（前 6 分钟）", [0]],
+  ["mid", "6–20 分钟", [1]], ["late", "20 分钟后", [2]],
+];
+
+export const emptySide = () => ({
+  games: 0, heatGames: 0, phases: [new Map(), new Map(), new Map()], wardGames: 0, wards: [new Map(), new Map()], wardCounts: [0, 0],
+  deathGames: 0, deaths: null,
+});
 
 // Recent-normal-game maps, built hourly on AWS (aws-replays/) and served from S3.
 const PUBLIC_MAPS_URL = "https://ustc-dota2-heatmaps-bucket-efiazu3jltgn.s3.ap-northeast-1.amazonaws.com/maps/";
@@ -55,13 +66,42 @@ function wardRow(el, entry) {
   return el("div", { class: "pos-map-row" }, el("div", { class: "pos-map-row-head" }, el("strong", {}, "眼位热力图"), el("span", { class: "map-row" }, buttons)), pair);
 }
 
+function merged(maps, parts) {
+  const cells = new Map();
+  for (const part of parts) for (const [key, value] of maps[part]) addCell(cells, key, value);
+  return cells;
+}
+
 function positionRow(el, entry) {
-  return el("div", { class: "pos-map-row" }, el("div", { class: "pos-map-row-head" }, el("strong", {}, "位置热力图")),
+  const view = { phase: "skip" };
+  const pair = el("div", { class: "pos-map-pair" });
+  const buttons = PHASE_VIEWS.map(([key, label]) => el("button", { type: "button", onclick: () => { view.phase = key; draw(); } }, label));
+  function draw() {
+    const [, label, parts] = PHASE_VIEWS.find(([key]) => key === view.phase);
+    buttons.forEach((button, index) => {
+      const active = PHASE_VIEWS[index][0] === view.phase;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    pair.replaceChildren(...SIDES.map((side) => {
+      const data = entry.sides[side[0]];
+      return figure(el, side, heatCanvas(merged(data.phases, parts), entry.bin, { label: `${entry.position} 号位${side[1]}位置热力图（${label}）`, focus: FOCUS }),
+        !data.games ? `没有${side[1]}方的数据。`
+          : data.heatGames ? `${data.heatGames} 场${label === "整局" ? "整局" : `「${label}」`}的停留时间，只画合计占 80% 停留时间的常去区域，越暖越久。` : "这些比赛没有位置数据。");
+    }));
+  }
+  draw();
+  return el("div", { class: "pos-map-row" }, el("div", { class: "pos-map-row-head" }, el("strong", {}, "位置热力图"), el("span", { class: "map-row" }, buttons)), pair);
+}
+
+function deathRow(el, entry) {
+  return el("div", { class: "pos-map-row" }, el("div", { class: "pos-map-row-head" }, el("strong", {}, "死亡位置")),
     el("div", { class: "pos-map-pair" }, SIDES.map((side) => {
       const data = entry.sides[side[0]];
-      return figure(el, side, heatCanvas(data.heat, entry.bin, { label: `${entry.position} 号位${side[1]}位置热力图`, focus: FOCUS }),
+      const total = [...data.deaths.values()].reduce((sum, count) => sum + count, 0);
+      return figure(el, side, heatCanvas(data.deaths, entry.bin, { spread: WARD_SPREAD, label: `${entry.position} 号位${side[1]}死亡位置` }),
         !data.games ? `没有${side[1]}方的数据。`
-          : data.heatGames ? `${data.heatGames} 场整局的停留时间，只画合计占 80% 停留时间的常去区域，越暖越久。` : "这些比赛没有位置数据。");
+          : data.deathGames ? `${data.deathGames} 场共死亡 ${total} 次，场均 ${perGame(total, data.deathGames)} 次。` : "这些比赛没有死亡数据。");
     })));
 }
 
@@ -71,7 +111,8 @@ export function positionMaps(el, entries) {
     el("h4", {}, `${entry.position} 号位 ${POSITION_NAMES[entry.position]}`,
       el("small", {}, ` · ${entry.games} 场（天辉 ${entry.sides.radiant.games} · 夜魇 ${entry.sides.dire.games}）`)),
     wardRow(el, entry),
-    positionRow(el, entry))));
+    positionRow(el, entry),
+    entry.sides.radiant.deaths ? deathRow(el, entry) : null)));
 }
 
 // ---------- 常规比赛 ----------
@@ -82,21 +123,26 @@ function cellsOf(flat) {
   return cells;
 }
 
-// The player's aggregate from S3 and its positions as positionMaps entries; null when there is none yet.
+const readJson = (url) => fetch(url).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+
+// The player's aggregate from S3 and its positions as positionMaps entries (with the position's numbers), plus the
+// item timings pooled over every league player; null when there is no aggregate in the current format yet.
 export async function publicMaps(accountId) {
-  const data = await fetch(`${PUBLIC_MAPS_URL}${accountId}.json`).then((response) => (response.ok ? response.json() : null)).catch(() => null);
-  if (!data?.sources?.positions) return null;
+  const [data, benchmarks] = await Promise.all([readJson(`${PUBLIC_MAPS_URL}${accountId}.json`), readJson(`${PUBLIC_MAPS_URL}_benchmarks.json`)]);
+  if (!data?.phase_ends) return null;
   const entries = Object.entries(data.positions).sort(([left], [right]) => left - right).map(([position, bucket]) => ({
     position: Number(position), games: bucket.games, bin: data.bin,
+    numbers: { lane: bucket.lane, vision: bucket.vision, deaths: bucket.deaths, fight: bucket.fight },
     sides: Object.fromEntries(SIDES.map(([side]) => {
       const raw = bucket[side];
       return [side, {
-        games: Math.max(raw.heat_games, raw.ward_games), heatGames: raw.heat_games, heat: cellsOf(raw.heat),
+        games: Math.max(raw.heat_games, raw.ward_games, raw.death_games), heatGames: raw.heat_games, phases: raw.phases.map(cellsOf),
         wardGames: raw.ward_games, wards: raw.wards.map(cellsOf), wardCounts: raw.ward_counts,
+        deathGames: raw.death_games, deaths: cellsOf(raw.deaths),
       }];
     })),
   }));
-  return { data, entries };
+  return { data, entries, benchmarks: benchmarks?.heroes ?? {} };
 }
 
 // ---------- 联赛 ----------
@@ -133,7 +179,10 @@ export async function leagueEntries(games) {
       if (flat?.length) {
         side.heatGames += 1;
         entry.bin = heat.bin;
-        for (let cursor = 0; cursor < flat.length; cursor += 4) addCell(side.heat, flat[cursor + 1] * 1000 + flat[cursor + 2], flat[cursor + 3]);
+        // Each replay cell comes with its time slice (phase_seconds long), which places it in a phase.
+        for (let cursor = 0; cursor < flat.length; cursor += 4) {
+          addCell(side.phases[phaseOf(flat[cursor] * heat.phase_seconds)], flat[cursor + 1] * 1000 + flat[cursor + 2], flat[cursor + 3]);
+        }
       }
       if (detail?.wards?.length) {
         side.wardGames += 1;

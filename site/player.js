@@ -1,10 +1,10 @@
 // Player page: player.html?id=<account_id>[&from=YYYY-MM-DD&to=YYYY-MM-DD].
 
-import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=6";
+import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=7";
 import { positionProfile } from "./matchmaker-model.js?v=12";
 import { laneSection } from "./positions.js?v=5";
 import {
-  LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, kda,
+  LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, itemLabel, kda,
   loadData, matchHref, meanOf, playerName, playerSummary, publicHeroPool, rate, record, rounded, scoreText, scoreTip, section,
   smoothed, sortableTable, state, statCard, titleChip, visibleMatches,
 } from "./stats-core.js?v=23";
@@ -160,31 +160,131 @@ function publicOverview(accountId) {
           heroIcon(id), el("small", {}, `${count} 场`)))) : null));
 }
 
-// Filled in once the S3 aggregate is read.
-function publicHeatmaps(accountId) {
-  const note = el("p", { class: "draft-meta" }, "正在读取热力图……");
+// ---------- 常规比赛：录像分析 ----------
+
+const POSITION_LABELS = { 1: "1 号位", 2: "2 号位", 3: "3 号位", 4: "4 号位", 5: "5 号位" };
+const value = (numbers, key) => numbers?.[key]?.[0] ?? null;
+const counted = (numbers, key) => numbers?.[key]?.[1] ?? 0;
+const fixed = (number, digits = 1) => (number === null ? "—" : number.toFixed(digits));
+const share = (number) => (number === null ? "—" : `${Math.round(number * 100)}%`);
+const plus = (number) => (number === null ? "—" : `${number > 0 ? "+" : ""}${Math.round(number)}`);
+const clockText = (seconds) => (seconds === null ? "—" : `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`);
+
+// One table: a row per position with enough games, a column per [label, cell(numbers), title].
+function numbersTable(entries, group, columns) {
+  return el("div", { class: "table-scroll" }, el("table", { class: "data-table" },
+    el("thead", {}, el("tr", {}, ["号位", "场次", ...columns.map(([label]) => label)].map((label) => el("th", { scope: "col" }, label)))),
+    el("tbody", {}, entries.map((entry) => {
+      const numbers = entry.numbers[group];
+      const games = Math.max(0, ...Object.values(numbers ?? {}).map(([, count]) => count));
+      return el("tr", {},
+        el("td", {}, POSITION_LABELS[entry.position]),
+        el("td", { class: "num" }, games),
+        columns.map(([, cell, title]) => el("td", { class: "num", title: title ? title(numbers) : "" }, games ? cell(numbers) : "—")));
+    }))));
+}
+
+function laneTable(entries) {
+  return numbersTable(entries, "lane", [
+    ["线优 胜/平/负", (n) => `${share(value(n, "W"))} / ${share(value(n, "D"))} / ${share(value(n, "L"))}`,
+      (n) => `有对位的 ${counted(n, "W")} 场：对线期结束（10:00）时这一路双方经济差超过 10% 算胜或负`],
+    ["10′ 正补", (n) => fixed(value(n, "lh"))],
+    ["对位正补差", (n) => plus(value(n, "d_lh")), (n) => `${counted(n, "d_lh")} 场有对位`],
+    ["10′ 经济", (n) => fixed(value(n, "gold"), 0)],
+    ["对位经济差", (n) => plus(value(n, "d_gold"))],
+    ["对位经验差", (n) => plus(value(n, "d_xp")), (n) => `${counted(n, "d_xp")} 场（STRATZ 的比赛没有经验）`],
+    ["打野", (n) => share(value(n, "jungle"))],
+  ]);
+}
+
+function visionTable(entries) {
+  return numbersTable(entries, "vision", [
+    ["场均假眼", (n) => fixed(value(n, "obs"))],
+    ["场均真眼", (n) => fixed(value(n, "sen"))],
+    ["假眼平均存活", (n) => clockText(value(n, "obs_life")), (n) => `${counted(n, "obs_life")} 场有存活时间（只有录像有）`],
+    ["假眼被排率", (n) => share(value(n, "obs_lost")), (n) => "不到满时长（6 分钟）就消失的比例"],
+    ["场均排眼", (n) => fixed(value(n, "dewards")), (n) => "排掉对方的假眼和真眼"],
+  ]);
+}
+
+function deathTable(entries) {
+  return numbersTable(entries, "deaths", [
+    ["场均死亡", (n) => fixed(value(n, "deaths"))],
+    ["前 10 分钟死亡", (n) => fixed(value(n, "early"))],
+    ["单独被抓", (n) => share(value(n, "alone")), (n) => `${counted(n, "alone")} 场有记录（只有录像有）：死时 1200 码内没有队友的比例`],
+  ]);
+}
+
+function fightTable(entries) {
+  return numbersTable(entries, "fight", [
+    ["参战率", (n) => share(value(n, "teamfight_participation")), (n) => `${counted(n, "teamfight_participation")} 场（只有录像有）`],
+    ["拉野", (n) => fixed(value(n, "camps_stacked"))],
+    ["神符", (n) => fixed(value(n, "rune_pickups"))],
+    ["开雾", (n) => fixed(value(n, "smokes")), (n) => `${counted(n, "smokes")} 场（只有录像有）`],
+    ["晕眩（秒）", (n) => fixed(value(n, "stuns"), 0)],
+    ["肉山", (n) => fixed(value(n, "roshans_killed"), 2)],
+  ]);
+}
+
+// Each of the player's most played heroes: average first purchase of major items against every league player's
+// games on that hero.
+function itemSection(heroes, benchmarks) {
+  const played = Object.entries(heroes).filter(([, entry]) => entry.games >= 3).sort((left, right) => right[1].games - left[1].games).slice(0, 5);
+  if (!played.length) return el("p", { class: "draft-meta" }, "没有打过 3 场以上的英雄。");
+  return el("div", { class: "item-timings" }, played.map(([id, entry]) => {
+    const rows = Object.entries(entry.items).filter(([, [count]]) => count >= 2)
+      .map(([key, [count, total]]) => ({ key, count, mean: total / count, league: benchmarks[id]?.[key] }))
+      .sort((left, right) => left.mean - right.mean).slice(0, 8);
+    return el("article", { class: "item-hero" },
+      el("h4", {}, heroLabel(Number(id)), el("small", {}, ` · ${entry.games} 场`)),
+      rows.length ? el("ul", {}, rows.map((row) => {
+        const league = row.league ? row.league[1] / row.league[0] : null;
+        const gap = league === null ? null : row.mean - league;
+        return el("li", { title: `${row.count} 场买过；全体联赛选手 ${row.league?.[0] ?? 0} 场` },
+          itemLabel(row.key), el("strong", {}, clockText(row.mean)),
+          el("small", { class: gap === null ? "" : gap <= 0 ? "faster" : "slower" },
+            league === null ? "" : `联赛 ${clockText(league)}（${gap <= 0 ? "快" : "慢"} ${clockText(Math.abs(gap))}）`));
+      })) : el("p", { class: "draft-meta" }, "没有买过两次以上的核心装备。"));
+  }));
+}
+
+// Filled in once the S3 aggregate is read: the maps, then the numbers from the same games.
+function publicReplaySections(accountId) {
+  const note = el("p", { class: "draft-meta" }, "正在读取录像分析……");
   const body = el("div", {});
+  const extra = el("div", {});
   publicMaps(accountId).then((result) => {
     if (!result) {
-      note.textContent = "热力图还在生成中：每小时处理一批比赛，稍后再来看。";
+      note.textContent = "录像分析还在生成中：每小时处理一批比赛，稍后再来看。";
       return;
     }
-    const { data, entries } = result;
+    const { data, entries, benchmarks } = result;
     const { positions: heat, wards } = data.sources;
     const rare = Object.entries(data.positions_played).filter(([, games]) => games > 0 && games < data.min_games)
       .map(([position, games]) => `${position} 号位 ${games} 场`);
     note.textContent = `数据来自最近 ${data.games} 场常规比赛（${data.since} 起）。` +
       `位置：${heat.replay} 场来自本站解析的录像，${heat.stratz} 场来自 STRATZ，其余 ${heat.none} 场暂无。` +
       `眼位：${wards.opendota} 场来自 OpenDota，${wards.replay} 场来自本站解析，${wards.stratz} 场来自 STRATZ，其余 ${wards.none} 场暂无。` +
-      "暂无的比赛还在排队处理，或者录像已被删除：Valve 约三个月后删除录像，之后整局位置谁都拿不到，眼位还能从 STRATZ 取。" +
-      `不足 ${data.min_games} 场的号位不画图${rare.length ? `（${rare.join("、")}）` : ""}。每小时更新，${data.generated_at_utc.slice(0, 16).replace("T", " ")} UTC 生成。`;
-    body.replaceChildren(entries.length ? positionMaps(el, entries) : el("p", { class: "draft-meta" }, `没有达到 ${data.min_games} 场的号位。`));
+      "暂无的比赛还在排队处理，或者录像已被删除：Valve 约三个月后删除录像，之后整局位置谁都拿不到；死亡、出装、对线和眼位还能从 STRATZ 取。" +
+      `不足 ${data.min_games} 场的号位不统计${rare.length ? `（${rare.join("、")}）` : ""}。每小时更新，${data.generated_at_utc.slice(0, 16).replace("T", " ")} UTC 生成。` +
+      "地图用最新版本，跨版本的比赛也画在同一张图上。";
+    if (!entries.length) {
+      body.replaceChildren(el("p", { class: "draft-meta" }, `没有达到 ${data.min_games} 场的号位。`));
+      return;
+    }
+    body.replaceChildren(positionMaps(el, entries));
+    extra.replaceChildren(
+      section("对线", "对线期按 10:00 的数据统计。对位：同一路对面的核心对核心、辅助对辅助（一路里正补多的算核心；STRATZ 的比赛用它的分路和角色）。", laneTable(entries)),
+      section("视野", "眼位数量来自 OpenDota、本站解析或 STRATZ；存活时间和被排只有录像里有。", visionTable(entries)),
+      section("死亡", null, deathTable(entries)),
+      section("团战与资源", "参战率、开雾、晕眩和肉山只有本站解析的录像有；拉野和神符 STRATZ 也有。", fightTable(entries)),
+      section("出装节奏", "最常用英雄的核心装备平均第一次购买时间，和全体联赛选手常规比赛里同一英雄的平均时间比较。只列买过两次以上的。", itemSection(data.heroes ?? {}, benchmarks)));
   });
-  return section("位置与眼位", null, el("div", {}, note, body));
+  return [section("位置、眼位与死亡", null, el("div", {}, note, body)), extra];
 }
 
 function publicPanel(accountId) {
-  const parts = [publicOverview(accountId), publicHeatmaps(accountId), publicHeroPool(accountId)].filter(Boolean);
+  const parts = [publicOverview(accountId), ...publicReplaySections(accountId), publicHeroPool(accountId)].filter(Boolean);
   return parts.length ? parts : [el("p", { class: "draft-meta" }, "还没有这名选手的常规比赛数据。")];
 }
 

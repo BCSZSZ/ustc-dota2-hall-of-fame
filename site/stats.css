@@ -2288,3 +2288,50 @@ a.player-card-head {
   stroke-width: 1;
   stroke-dasharray: 5 5;
 }
+
+/* Player page: item timings per hero. */
+.item-timings {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+  gap: 14px;
+}
+
+.item-hero {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fffdf7;
+}
+
+.item-hero h4 {
+  margin: 0 0 8px;
+}
+
+.item-hero ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item-hero li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.item-hero li small {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.item-hero li small.faster {
+  color: #2f7a4f;
+}
+
+.item-hero li small.slower {
+  color: var(--red-800);
+}

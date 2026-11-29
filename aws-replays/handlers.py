@@ -1,6 +1,8 @@
 """Lambda handlers for the recent-normal-game heatmaps (see public_maps.py and aws-replays/README.md).
 
-planner     hourly: queue sampled games that still need a replay parse, then rebuild changed players' maps.
+planner     hourly: queue sampled games that still need a replay parse, then rebuild changed players' maps and the
+            item-timing benchmarks. Invoked with {"reparse": true}, it instead queues every game parsed by an older
+            version again (from the archived replay, or by STRATZ when there is none).
 worker      one SQS message per game: OpenDota replay URL (asking OpenDota to fetch it when missing), download,
             archive to S3, parse with odota/parser, store each hero's cells and wards.
 stratz_job  hourly, never concurrent: games whose replay is gone get STRATZ's wards, and its playback positions
@@ -21,13 +23,16 @@ import os
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
 
 import httpx
 
-from public_maps import VERSION, aggregate, from_replay, from_stratz, sampled_games, wards_from_opendota, wards_from_stratz
+from public_maps import (
+    VERSION, aggregate, from_replay, from_stratz, from_stratz_game, item_benchmarks, sampled_games, wards_from_opendota,
+)
 from stratz import StratzError, post_graphql
 
 OPENDOTA = "https://api.opendota.com/api"
@@ -62,12 +67,28 @@ MAPS_CACHE = "public, max-age=900"
 PLAYBACK_MAX_AGE = timedelta(days=35)
 STRATZ_GAMES = """query($a: Long!, $ids: [Long]!) { player(steamAccountId: $a) {
   matches(request: {matchIds: $ids, take: %d}) { id startDateTime durationSeconds parsedDateTime
-    players(steamAccountId: $a) { isRadiant stats { wards { type positionX positionY } } } } } }""" % CHECK_BATCH
+    players { heroId isRadiant lane role stats { networthPerMinute lastHitsPerMinute deniesPerMinute } }
+    me: players(steamAccountId: $a) { heroId isRadiant lane role kills deaths assists
+      stats { wards { type positionX positionY } wardDestruction { isWard } deathEvents { time positionX positionY }
+        itemPurchases { time itemId } campStack runes { action } } } } } }""" % CHECK_BATCH
+# Parsed games written by this version; older ones are redone by a planner run with {"reparse": true}.
+GAME_VERSION = 2
 STRATZ_PLAYBACK = """query($a: Long!, $id: Long!) { player(steamAccountId: $a) {
   matches(request: {matchIds: [$id], take: 1}) { id players(steamAccountId: $a) {
     playbackData { playerUpdatePositionEvents { time x y } } } } } }"""
 STRATZ_WARDS = """query($a: Long!, $ids: [Long]!) { player(steamAccountId: $a) {
   matches(request: {matchIds: $ids, take: %d}) { id players(steamAccountId: $a) { heroId stats { wards { type } } } } } }""" % CHECK_BATCH
+
+
+Constants = tuple[dict[str, str], set[str], dict[int, str]]
+
+
+def constants_from(data: dict[str, Any]) -> Constants:
+    """Hero unit names by hero ID, the major item keys and item keys by item ID, from the site's constants.json."""
+    heroes = {hero_id: hero["key"] for hero_id, hero in (data.get("heroes") or {}).items() if hero.get("key")}
+    items = data.get("items") or {}
+    return heroes, {key for key, item in items.items() if item.get("major")}, \
+        {item["id"]: key for key, item in items.items() if isinstance(item.get("id"), int)}
 
 
 class Expired(Exception):
@@ -128,6 +149,12 @@ class S3Store:
 
     def delete(self, key: str) -> None:
         self.s3.delete_object(Bucket=self.bucket, Key=key)
+
+    def find_replay(self, match_id: int) -> str | None:
+        return next(iter(self.list(f"replays/{match_id}.")), None)
+
+    def get_file(self, key: str, path: Path) -> None:
+        self.s3.download_file(self.bucket, key, str(path))
 
     def list(self, prefix: str) -> dict[str, str]:
         """Key → ETag for every object under the prefix."""
@@ -216,12 +243,23 @@ def parse_replay(path: Path) -> Iterator[dict[str, Any]]:
 # ---------- worker ----------
 
 def process_game(match_id: int, *, store: Any, opendota: OpenDotaClient, http: httpx.Client, now: datetime,
-                 parse: Callable[[Path], Iterable[dict[str, Any]]] = parse_replay, workdir: Path | None = None) -> str:
-    """Parse one game from its replay, or record why not and when to try again. Returns what happened."""
+                 constants: Constants = ({}, set(), {}), parse: Callable[[Path], Iterable[dict[str, Any]]] = parse_replay,
+                 workdir: Path | None = None) -> str:
+    """Parse one game from its replay, or record why not and when to try again. Returns what happened.
+
+    A game parsed before whose replay is archived is parsed again from the archive, keeping OpenDota's wards from
+    the earlier result instead of asking OpenDota again."""
     state = store.get_json(f"state/{match_id}.json") or {}
-    match = opendota.call("GET", f"/matches/{match_id}")
-    od_wards = {str(player["hero_id"]): wards for player in match.get("players") or []
-                if isinstance(player.get("hero_id"), int) and (wards := wards_from_opendota(player)) is not None}
+    archived = store.find_replay(match_id)
+    earlier = store.get_json(f"parsed/{match_id}.json") if archived else None
+    if earlier:
+        match = {"replay_url": None}
+        od_wards = {hero: player["wards"] for hero, player in earlier.get("players", {}).items()
+                    if player.get("wards_source") == "opendota" and player.get("wards") is not None}
+    else:
+        match = opendota.call("GET", f"/matches/{match_id}")
+        od_wards = {str(player["hero_id"]): wards for player in match.get("players") or []
+                    if isinstance(player.get("hero_id"), int) and (wards := wards_from_opendota(player)) is not None}
     if od_wards:
         state["od_wards"] = od_wards
     url = match.get("replay_url")
@@ -236,18 +274,22 @@ def process_game(match_id: int, *, store: Any, opendota: OpenDotaClient, http: h
         store.put_json(f"state/{match_id}.json", state)
         return outcome
 
-    if not url and now.timestamp() - (match.get("start_time") or 0) > REPLAY_MAX_AGE.total_seconds():
+    if not archived and not url and now.timestamp() - (match.get("start_time") or 0) > REPLAY_MAX_AGE.total_seconds():
         state["route"] = "stratz"
         state.pop("queued", None)
         store.put_json(f"state/{match_id}.json", state)
         return "no replay URL and too old for one, handed to STRATZ"
-    if not url:
+    if not archived and not url:
         if state.get("requested", 0) < URL_REQUESTS:
             opendota.call("POST", f"/request/{match_id}")
         return retry("requested", URL_REQUESTS + 1, timedelta(hours=3), "no replay URL, asked OpenDota")
     with tempfile.TemporaryDirectory(dir=workdir) as folder:
         try:
-            path = download(http, url, Path(folder), match_id)
+            if archived:
+                path = Path(folder) / archived.removeprefix("replays/")
+                store.get_file(archived, path)
+            else:
+                path = download(http, url, Path(folder), match_id)
         except Expired as error:
             state["route"] = "stratz"
             state.pop("queued", None)
@@ -255,17 +297,18 @@ def process_game(match_id: int, *, store: Any, opendota: OpenDotaClient, http: h
             return f"replay gone ({error}), handed to STRATZ"
         except (httpx.HTTPError, OSError, ValueError) as error:
             return retry("tries", DOWNLOAD_TRIES, timedelta(hours=1), f"download failed ({error})")
-        store.put_file(f"replays/{path.name}", path)
-        players = from_replay(parse(path))
+        if not archived:
+            store.put_file(f"replays/{path.name}", path)
+        players = from_replay(parse(path), constants[0], constants[1])
     if not players:
         return retry("tries", DOWNLOAD_TRIES, timedelta(hours=6), "parser returned no heroes")
     for hero, player in players.items():
         player["wards_source"] = "opendota" if hero in od_wards else "replay"
         if hero in od_wards:
             player["wards"] = od_wards[hero]
-    store.put_json(f"parsed/{match_id}.json", {"v": 1, "match_id": match_id, "positions": "replay", "players": players})
+    store.put_json(f"parsed/{match_id}.json", {"v": GAME_VERSION, "match_id": match_id, "positions": "replay", "players": players})
     store.delete(f"state/{match_id}.json")
-    return f"parsed {len(players)} heroes"
+    return f"{'re-parsed' if archived else 'parsed'} {len(players)} heroes"
 
 
 # ---------- planner ----------
@@ -284,8 +327,9 @@ def plan(sampled: dict[int, Any], parsed: set[int], states: dict[int, dict[str, 
 
 
 def refresh_maps(store: Any, stats: dict[str, Any], parsed: dict[int, str], now: datetime) -> int:
-    """Rewrite maps/{account}.json for players whose sampled games or parsed results changed."""
-    cache: dict[int, dict[str, Any] | None] = {}
+    """Rewrite maps/{account}.json for players whose sampled games or parsed results changed, then the pooled item
+    timings in maps/_benchmarks.json. Each player's games are read and released in turn: all parsed games at once
+    would not fit the planner's memory."""
     written = 0
     for account, record in sorted((stats.get("players") or {}).items()):
         matches = record.get("matches") or []
@@ -296,12 +340,15 @@ def refresh_maps(store: Any, stats: dict[str, Any], parsed: dict[int, str], now:
         current = store.get_json(f"maps/{account}.json")
         if current and current.get("inputs") == inputs:
             continue
-        for match_id, *_ in matches:
-            if match_id in parsed and match_id not in cache:
-                cache[match_id] = store.get_json(f"parsed/{match_id}.json")
-        results = {match_id: cache[match_id] for match_id, *_ in matches if cache.get(match_id)}
+        wanted = [match_id for match_id, *_ in matches if match_id in parsed]
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            loaded = dict(zip(wanted, pool.map(lambda match_id: store.get_json(f"parsed/{match_id}.json"), wanted)))
+        results = {match_id: result for match_id, result in loaded.items() if result}
         store.put_json(f"maps/{account}.json", {**aggregate(record, results, _iso(now)), "inputs": inputs}, cache=MAPS_CACHE)
         written += 1
+    if written:
+        maps = [store.get_json(f"maps/{account}.json") or {} for account in sorted(stats.get("players") or {})]
+        store.put_json("maps/_benchmarks.json", {"generated_at_utc": _iso(now), "heroes": item_benchmarks(maps)}, cache=MAPS_CACHE)
     return written
 
 
@@ -321,10 +368,33 @@ def run_planner(*, store: Any, stats: dict[str, Any], send: Callable[[int], None
             "maps": refresh_maps(store, stats, parsed, now)}
 
 
+def run_reparse(*, store: Any, stats: dict[str, Any], send: Callable[[int], None]) -> dict[str, int]:
+    """Queue every sampled game parsed by an older version: from its archived replay when there is one (the worker
+    keeps the earlier OpenDota wards), otherwise hand it back to STRATZ, keeping OpenDota wards in its state."""
+    sampled = sampled_games(stats)
+    parsed = _ids(store.list("parsed/"), "parsed/")
+    archived = {int(key.split("/")[1].split(".")[0]) for key in store.list("replays/")}
+    queued = stratz = 0
+    for match_id in sorted(set(parsed) & set(sampled)):
+        earlier = store.get_json(parsed[match_id]) or {}
+        if earlier.get("v", 1) >= GAME_VERSION:
+            continue
+        if earlier.get("positions") == "replay" and match_id in archived:
+            send(match_id)
+            queued += 1
+            continue
+        od_wards = {hero: player["wards"] for hero, player in earlier.get("players", {}).items()
+                    if player.get("wards_source") == "opendota" and player.get("wards") is not None}
+        store.put_json(f"state/{match_id}.json", {"route": "stratz", **({"od_wards": od_wards} if od_wards else {})})
+        store.delete(parsed[match_id])
+        stratz += 1
+    return {"reparse_queued": queued, "back_to_stratz": stratz}
+
+
 # ---------- STRATZ ----------
 
 def run_stratz(*, store: Any, stats: dict[str, Any], http: httpx.Client, now: datetime,
-               clock: Callable[[], float] = time.monotonic) -> dict[str, int]:
+               constants: Constants = ({}, set(), {}), clock: Callable[[], float] = time.monotonic) -> dict[str, int]:
     sampled = sampled_games(stats)
     parsed = set(_ids(store.list("parsed/"), "parsed/"))
     states = _states(store, _ids(store.list("state/"), "state/"))
@@ -351,20 +421,25 @@ def run_stratz(*, store: Any, stats: dict[str, Any], http: httpx.Client, now: da
             for match_id, hero in batch:
                 asked[match_id].add(account)
                 game = found.get(match_id)
-                player = ((game or {}).get("players") or [None])[0]
-                if not player:
+                me = ((game or {}).get("me") or [None])[0]
+                if not me:
                     continue
-                od = (states[match_id].get("od_wards") or {}).get(str(hero))
-                # STRATZ's ward list only means something for a game it parsed.
-                stratz_wards = wards_from_stratz((player.get("stats") or {}).get("wards") or []) if game.get("parsedDateTime") else None
-                wards = od if od is not None else stratz_wards
-                heat = None
+                phases = None
                 if now.timestamp() - (game.get("startDateTime") or 0) <= PLAYBACK_MAX_AGE.total_seconds():
-                    heat = _stratz_playback(http, account, match_id, game.get("durationSeconds") or 0)
-                if heat is None and wards is None:
+                    phases = _stratz_playback(http, account, match_id, game.get("durationSeconds") or 0)
+                record = from_stratz_game(me, game.get("players") or [], game.get("durationSeconds") or 0, None,
+                                          constants[2], constants[1])
+                record["phases"] = phases
+                if not game.get("parsedDateTime"):
+                    # Stats of a game STRATZ never parsed are empty, not zero.
+                    record.update({key: None for key in ("wards", "dewards", "deaths", "lane", "fight", "items")})
+                od = (states[match_id].get("od_wards") or {}).get(str(hero))
+                if od is not None:
+                    record["wards"] = od
+                record["wards_source"] = "opendota" if od is not None else "stratz"
+                if phases is None and record["wards"] is None and record["deaths"] is None:
                     continue
-                players[match_id][str(hero)] = {"radiant": bool(player.get("isRadiant")), "heat": heat, "wards": wards,
-                                                "wards_source": "opendota" if od is not None else "stratz"}
+                players[match_id][str(hero)] = record
     done = waiting = 0
     for match_id in due:
         # A game whose players were not all asked this run (time ran out) waits for the next run.
@@ -372,7 +447,8 @@ def run_stratz(*, store: Any, stats: dict[str, Any], http: httpx.Client, now: da
             continue
         state = states[match_id]
         if players[match_id]:
-            store.put_json(f"parsed/{match_id}.json", {"v": 1, "match_id": match_id, "positions": "stratz", "players": players[match_id]})
+            store.put_json(f"parsed/{match_id}.json", {"v": GAME_VERSION, "match_id": match_id, "positions": "stratz",
+                                                       "players": players[match_id]})
             store.delete(f"state/{match_id}.json")
             done += 1
             continue
@@ -386,7 +462,7 @@ def run_stratz(*, store: Any, stats: dict[str, Any], http: httpx.Client, now: da
     return {"stratz_parsed": done, "stratz_waiting": waiting, "stratz_left": len(due) - done - waiting, "ward_checks": checked}
 
 
-def _stratz_playback(http: httpx.Client, account: str, match_id: int, duration: int) -> list[int] | None:
+def _stratz_playback(http: httpx.Client, account: str, match_id: int, duration: int) -> list[list[int]] | None:
     try:
         data = post_graphql(http, STRATZ_PLAYBACK, {"a": int(account), "id": match_id})
     except (httpx.HTTPError, ValueError, StratzError) as error:
@@ -444,10 +520,25 @@ def _secret(name: str) -> str | None:
     return boto3.client("ssm").get_parameter(Name=os.environ[name], WithDecryption=True)["Parameter"]["Value"]
 
 
-def _stats() -> dict[str, Any]:
-    response = httpx.get(os.environ["POSITION_STATS_URL"], timeout=60, follow_redirects=True)
+def _site_json(name: str) -> dict[str, Any]:
+    """A data file of the live site, next to position-stats.json."""
+    response = httpx.get(os.environ["POSITION_STATS_URL"].rsplit("/", 1)[0] + "/" + name, timeout=60, follow_redirects=True)
     response.raise_for_status()
     return response.json()
+
+
+def _stats() -> dict[str, Any]:
+    return _site_json("position-stats.json")
+
+
+_constants: Constants | None = None
+
+
+def _site_constants() -> Constants:
+    global _constants
+    if _constants is None:
+        _constants = constants_from(_site_json("constants.json"))
+    return _constants
 
 
 def planner(event: Any, context: Any) -> dict[str, int]:
@@ -455,7 +546,10 @@ def planner(event: Any, context: Any) -> dict[str, int]:
 
     sqs = boto3.client("sqs")
     send = lambda match_id: sqs.send_message(QueueUrl=os.environ["QUEUE_URL"], MessageBody=json.dumps({"match_id": match_id}))
-    result = run_planner(store=S3Store(os.environ["BUCKET"]), stats=_stats(), send=send, now=datetime.now(UTC))
+    if (event or {}).get("reparse"):
+        result = run_reparse(store=S3Store(os.environ["BUCKET"]), stats=_stats(), send=send)
+    else:
+        result = run_planner(store=S3Store(os.environ["BUCKET"]), stats=_stats(), send=send, now=datetime.now(UTC))
     print(json.dumps(result))
     return result
 
@@ -482,7 +576,7 @@ def worker(event: Any, context: Any) -> dict[str, Any]:
         for record in event.get("Records", []):
             match_id = json.loads(record["body"])["match_id"]
             try:
-                print(f"{match_id}: {process_game(match_id, store=store, opendota=opendota, http=http, now=datetime.now(UTC))}")
+                print(f"{match_id}: {process_game(match_id, store=store, opendota=opendota, http=http, now=datetime.now(UTC), constants=_site_constants())}")
             except Exception as error:  # noqa: BLE001 - counted in the game's state; the planner queues it again.
                 try:
                     print(f"{match_id}: failed ({error!r}), {record_error(store, match_id, datetime.now(UTC))}")
@@ -496,6 +590,7 @@ def stratz_job(event: Any, context: Any) -> dict[str, int]:
     from stratz import stratz_client
 
     with stratz_client(_secret("STRATZ_TOKEN_PARAMETER")) as http:
-        result = run_stratz(store=S3Store(os.environ["BUCKET"]), stats=_stats(), http=http, now=datetime.now(UTC))
+        result = run_stratz(store=S3Store(os.environ["BUCKET"]), stats=_stats(), http=http, now=datetime.now(UTC),
+                            constants=_site_constants())
     print(json.dumps(result))
     return result
