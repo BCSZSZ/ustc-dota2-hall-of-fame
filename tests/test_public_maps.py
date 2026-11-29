@@ -60,6 +60,7 @@ def test_aggregate_splits_sides_counts_sources_and_drops_rare_positions() -> Non
                               "wards": {"opendota": 5, "replay": 5, "stratz": 1, "none": 1}}
     assert out["positions_played"] == {"1": MIN_GAMES + 1, "2": 0, "3": 0, "4": 1, "5": 0}
     assert list(out["positions"]) == ["1"]
+    assert list(aggregate(record, {}, "")["positions"]) == ["1"]
     position = out["positions"]["1"]
     assert position["games"] == MIN_GAMES + 1
     assert position["radiant"] == {"heat_games": 4, "heat": [10, 10, 120], "ward_games": 4, "wards": [[18, 18, 4], []],

@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Iterable
 
-VERSION = 1
+VERSION = 3
 BIN = 2
 STRATZ_GAP_CAP = 5
 MIN_GAMES = 10
@@ -104,7 +104,11 @@ def aggregate(record: dict[str, Any], results: dict[int, dict[str, Any]], now_is
     whole-game positions. Position and ward maps therefore count their games separately."""
     sampled = record.get("matches") or []
     played = Counter(str(position) for _, position, _ in sampled)
-    positions: dict[str, Any] = {}
+    # Every position with enough games is listed, even before any of its games has data.
+    positions: dict[str, Any] = {
+        position: {side: {"heat_games": 0, "heat": Counter(), "ward_games": 0, "wards": [Counter(), Counter()], "ward_counts": [0, 0]}
+                   for side in SIDES}
+        for position in sorted(played) if played[position] >= MIN_GAMES}
     heat_sources: Counter = Counter()
     ward_sources: Counter = Counter()
     for match_id, position, hero in sampled:
@@ -116,10 +120,7 @@ def aggregate(record: dict[str, Any], results: dict[int, dict[str, Any]], now_is
         ward_sources[player.get("wards_source", "replay") if wards is not None else "none"] += 1
         if not player or played[str(position)] < MIN_GAMES:
             continue
-        bucket = positions.setdefault(str(position), {side: {"heat_games": 0, "heat": Counter(), "ward_games": 0,
-                                                              "wards": [Counter(), Counter()], "ward_counts": [0, 0]}
-                                                       for side in SIDES})
-        side = bucket["radiant" if player["radiant"] else "dire"]
+        side = positions[str(position)]["radiant" if player["radiant"] else "dire"]
         if heat is not None:
             side["heat_games"] += 1
             for index in range(0, len(heat), 3):

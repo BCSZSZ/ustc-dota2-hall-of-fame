@@ -1,6 +1,6 @@
 // Player page: player.html?id=<account_id>[&from=YYYY-MM-DD&to=YYYY-MM-DD].
 
-import { leagueEntries, positionMaps } from "./heatmaps.js?v=2";
+import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=4";
 import { positionProfile } from "./matchmaker-model.js?v=12";
 import { laneSection } from "./positions.js?v=5";
 import {
@@ -94,8 +94,31 @@ function publicOverview(accountId) {
           heroIcon(id), el("small", {}, `${games} 场`)))) : null));
 }
 
+// Filled in once the S3 aggregate is read.
+function publicHeatmaps(accountId) {
+  const note = el("p", { class: "draft-meta" }, "正在读取热力图……");
+  const body = el("div", {});
+  publicMaps(accountId).then((result) => {
+    if (!result) {
+      note.textContent = "热力图还在生成中：每小时处理一批比赛，稍后再来看。";
+      return;
+    }
+    const { data, entries } = result;
+    const { positions: heat, wards } = data.sources;
+    const rare = Object.entries(data.positions_played).filter(([, games]) => games > 0 && games < data.min_games)
+      .map(([position, games]) => `${position} 号位 ${games} 场`);
+    note.textContent = `数据来自最近 ${data.games} 场常规比赛（${data.since} 起）。` +
+      `位置：${heat.replay} 场来自本站解析的录像，${heat.stratz} 场来自 STRATZ，其余 ${heat.none} 场暂无。` +
+      `眼位：${wards.opendota} 场来自 OpenDota，${wards.replay} 场来自本站解析，${wards.stratz} 场来自 STRATZ，其余 ${wards.none} 场暂无。` +
+      "暂无的比赛还在排队处理，或者录像已被删除：Valve 约三个月后删除录像，之后整局位置谁都拿不到，眼位还能从 STRATZ 取。" +
+      `不足 ${data.min_games} 场的号位不画图${rare.length ? `（${rare.join("、")}）` : ""}。每小时更新，${data.generated_at_utc.slice(0, 16).replace("T", " ")} UTC 生成。`;
+    body.replaceChildren(entries.length ? positionMaps(el, entries) : el("p", { class: "draft-meta" }, `没有达到 ${data.min_games} 场的号位。`));
+  });
+  return section("位置与眼位", null, el("div", {}, note, body));
+}
+
 function publicPanel(accountId) {
-  const parts = [publicOverview(accountId), publicHeroPool(accountId)].filter(Boolean);
+  const parts = [publicOverview(accountId), publicHeatmaps(accountId), publicHeroPool(accountId)].filter(Boolean);
   return parts.length ? parts : [el("p", { class: "draft-meta" }, "还没有这名选手的常规比赛数据。")];
 }
 

@@ -18,6 +18,9 @@ export function addCell(cells, key, value) {
 
 export const emptySide = () => ({ games: 0, heatGames: 0, heat: new Map(), wardGames: 0, wards: [new Map(), new Map()], wardCounts: [0, 0] });
 
+// Recent-normal-game maps, built hourly on AWS (aws-replays/) and served from S3.
+const PUBLIC_MAPS_URL = "https://ustc-dota2-heatmaps-bucket-efiazu3jltgn.s3.ap-northeast-1.amazonaws.com/maps/";
+
 const perGame = (count, games) => (games ? (count / games).toFixed(1) : "—");
 
 function figure(el, side, canvas, caption) {
@@ -43,7 +46,7 @@ function wardRow(el, entry) {
       const data = entry.sides[side[0]];
       const count = data.wardCounts[view.kind];
       return figure(el, side, heatCanvas(data.wards[view.kind], WARD_BIN, { spread: WARD_SPREAD, label: `${entry.position} 号位${side[1]}${name}分布` }),
-        !data.games ? `没有${side[1]}方的比赛。`
+        !data.games ? `没有${side[1]}方的数据。`
           : data.wardGames ? `${data.wardGames} 场共插${name} ${count} 个，场均 ${perGame(count, data.wardGames)} 个。`
             : "这些比赛没有眼位数据。");
     }));
@@ -57,7 +60,7 @@ function positionRow(el, entry) {
     el("div", { class: "pos-map-pair" }, SIDES.map((side) => {
       const data = entry.sides[side[0]];
       return figure(el, side, heatCanvas(data.heat, entry.bin, { label: `${entry.position} 号位${side[1]}位置热力图` }),
-        !data.games ? `没有${side[1]}方的比赛。`
+        !data.games ? `没有${side[1]}方的数据。`
           : data.heatGames ? `${data.heatGames} 场整局的停留时间，越暖越久（对数刻度）。` : "这些比赛没有位置数据。");
     })));
 }
@@ -69,6 +72,31 @@ export function positionMaps(el, entries) {
       el("small", {}, ` · ${entry.games} 场（天辉 ${entry.sides.radiant.games} · 夜魇 ${entry.sides.dire.games}）`)),
     wardRow(el, entry),
     positionRow(el, entry))));
+}
+
+// ---------- 常规比赛 ----------
+
+function cellsOf(flat) {
+  const cells = new Map();
+  for (let index = 0; index < flat.length; index += 3) addCell(cells, flat[index] * 1000 + flat[index + 1], flat[index + 2]);
+  return cells;
+}
+
+// The player's aggregate from S3 and its positions as positionMaps entries; null when there is none yet.
+export async function publicMaps(accountId) {
+  const data = await fetch(`${PUBLIC_MAPS_URL}${accountId}.json`).then((response) => (response.ok ? response.json() : null)).catch(() => null);
+  if (!data?.sources?.positions) return null;
+  const entries = Object.entries(data.positions).sort(([left], [right]) => left - right).map(([position, bucket]) => ({
+    position: Number(position), games: bucket.games, bin: data.bin,
+    sides: Object.fromEntries(SIDES.map(([side]) => {
+      const raw = bucket[side];
+      return [side, {
+        games: Math.max(raw.heat_games, raw.ward_games), heatGames: raw.heat_games, heat: cellsOf(raw.heat),
+        wardGames: raw.ward_games, wards: raw.wards.map(cellsOf), wardCounts: raw.ward_counts,
+      }];
+    })),
+  }));
+  return { data, entries };
 }
 
 // ---------- 联赛 ----------

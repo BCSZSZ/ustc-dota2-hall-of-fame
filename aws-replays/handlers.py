@@ -27,7 +27,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 import httpx
 
-from public_maps import aggregate, from_replay, from_stratz, sampled_games, wards_from_opendota, wards_from_stratz
+from public_maps import VERSION, aggregate, from_replay, from_stratz, sampled_games, wards_from_opendota, wards_from_stratz
 from stratz import StratzError, post_graphql
 
 OPENDOTA = "https://api.opendota.com/api"
@@ -286,7 +286,8 @@ def refresh_maps(store: Any, stats: dict[str, Any], parsed: dict[int, str], now:
         matches = record.get("matches") or []
         if not matches:
             continue
-        inputs = hashlib.sha1(json.dumps([matches, [parsed.get(match_id) for match_id, *_ in matches]]).encode()).hexdigest()
+        # The format version is part of the inputs, so a new aggregate format rebuilds every map.
+        inputs = hashlib.sha1(json.dumps([VERSION, matches, [parsed.get(match_id) for match_id, *_ in matches]]).encode()).hexdigest()
         current = store.get_json(f"maps/{account}.json")
         if current and current.get("inputs") == inputs:
             continue
