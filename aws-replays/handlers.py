@@ -3,7 +3,8 @@
 planner     hourly: queue sampled games that still need a replay parse, then rebuild changed players' maps.
 worker      one SQS message per game: OpenDota replay URL (asking OpenDota to fetch it when missing), download,
             archive to S3, parse with odota/parser, store each hero's cells and wards.
-stratz_job  hourly, never concurrent: games whose replay is gone get STRATZ playback positions and wards, and
+stratz_job  hourly, never concurrent: games whose replay is gone get STRATZ's wards, and its playback positions
+            while it still has them (it rebuilds them from the same replays, so old games have wards only);
             parsed games get their ward counts checked against STRATZ.
 
 S3 layout: replays/{id}.dem.bz2 or .dem.zst (expire after 180 days), parsed/{id}.json (one game, every hero we read;
@@ -49,10 +50,15 @@ ERROR_LIMIT = 3
 MISSING_RETRY = timedelta(days=30)
 STRATZ_BUDGET_SECONDS = 11 * 60
 CHECK_BATCH = 20
+# Valve keeps replays for about three months (seen up to 99 days, gone at 109 in 2026-11): an older game without
+# a replay URL goes straight to STRATZ instead of asking OpenDota to fetch one.
+REPLAY_MAX_AGE = timedelta(days=120)
+# A download slower than this counts as failed (a trickling connection never hits the per-read timeout).
+DOWNLOAD_SECONDS = 300
 MAPS_CACHE = "public, max-age=900"
 
 STRATZ_GAME = """query($a: Long!, $id: Long!) { player(steamAccountId: $a) {
-  matches(request: {matchIds: [$id], take: 1}) { id durationSeconds
+  matches(request: {matchIds: [$id], take: 1}) { id durationSeconds parsedDateTime
     players(steamAccountId: $a) { isRadiant heroId playbackData { playerUpdatePositionEvents { time x y } }
       stats { wards { type positionX positionY } } } } } }"""
 STRATZ_WARDS = """query($a: Long!, $ids: [Long]!) { player(steamAccountId: $a) {
@@ -140,6 +146,7 @@ def _states(store: Any, ids: Iterable[int]) -> dict[int, dict[str, Any]]:
 def download(http: httpx.Client, url: str, folder: Path, match_id: int) -> Path:
     """Save the replay as {match_id}.dem.bz2 or .dem.zst, by its contents."""
     partial = folder / f"{match_id}.part"
+    deadline = time.monotonic() + DOWNLOAD_SECONDS
     with http.stream("GET", url) as response:
         if response.status_code in (403, 404, 410):
             raise Expired(f"HTTP {response.status_code}")
@@ -148,6 +155,8 @@ def download(http: httpx.Client, url: str, folder: Path, match_id: int) -> Path:
         with partial.open("wb") as handle:
             for chunk in response.iter_bytes(1 << 20):
                 handle.write(chunk)
+                if time.monotonic() > deadline:
+                    raise OSError(f"download slower than {DOWNLOAD_SECONDS} s ({handle.tell()} of {expected} bytes)")
     if expected and partial.stat().st_size != expected:
         raise OSError(f"truncated download: {partial.stat().st_size} of {expected} bytes")
     with partial.open("rb") as handle:
@@ -222,6 +231,11 @@ def process_game(match_id: int, *, store: Any, opendota: OpenDotaClient, http: h
         store.put_json(f"state/{match_id}.json", state)
         return outcome
 
+    if not url and now.timestamp() - (match.get("start_time") or 0) > REPLAY_MAX_AGE.total_seconds():
+        state["route"] = "stratz"
+        state.pop("queued", None)
+        store.put_json(f"state/{match_id}.json", state)
+        return "no replay URL and too old for one, handed to STRATZ"
     if not url:
         if state.get("requested", 0) < URL_REQUESTS:
             opendota.call("POST", f"/request/{match_id}")
@@ -325,14 +339,19 @@ def run_stratz(*, store: Any, stats: dict[str, Any], http: httpx.Client, now: da
                 continue
             game = ((data.get("player") or {}).get("matches") or [None])[0]
             player = ((game or {}).get("players") or [None])[0]
-            events = ((player or {}).get("playbackData") or {}).get("playerUpdatePositionEvents") or []
-            if not events:
+            if not player:
                 continue
+            events = (player.get("playbackData") or {}).get("playerUpdatePositionEvents") or []
             od = (state.get("od_wards") or {}).get(str(hero))
+            # STRATZ's ward list only means something for a game it parsed.
+            stratz_wards = wards_from_stratz((player.get("stats") or {}).get("wards") or []) if game.get("parsedDateTime") else None
+            wards = od if od is not None else stratz_wards
+            if not events and wards is None:
+                continue
             players[str(hero)] = {
-                "radiant": bool(player.get("isRadiant")), "heat": from_stratz(events, game.get("durationSeconds") or 0),
-                "wards": od if od is not None else wards_from_stratz((player.get("stats") or {}).get("wards") or []),
-                "wards_source": "opendota" if od is not None else "stratz",
+                "radiant": bool(player.get("isRadiant")),
+                "heat": from_stratz(events, game.get("durationSeconds") or 0) if events else None,
+                "wards": wards, "wards_source": "opendota" if od is not None else "stratz",
             }
         if players:
             store.put_json(f"parsed/{match_id}.json", {"v": 1, "match_id": match_id, "positions": "stratz", "players": players})
@@ -426,7 +445,9 @@ def record_error(store: Any, match_id: int, now: datetime) -> str:
 def worker(event: Any, context: Any) -> dict[str, Any]:
     store = S3Store(os.environ["BUCKET"])
     failures = []
-    with httpx.Client(timeout=httpx.Timeout(120.0, connect=15.0), follow_redirects=True) as http:
+    # A replay server that stops sending for 30 s is dropped and the game retried an hour later. The connect
+    # timeout is per address: Chinese replay hosts resolve to eight CDN addresses, tried in turn.
+    with httpx.Client(timeout=httpx.Timeout(30.0, connect=5.0), follow_redirects=True) as http:
         opendota = OpenDotaClient(http, _secret("OPENDOTA_KEY_PARAMETER"))
         for record in event.get("Records", []):
             match_id = json.loads(record["body"])["match_id"]

@@ -98,32 +98,38 @@ def sampled_games(position_stats: dict[str, Any]) -> dict[int, list[tuple[str, i
 
 
 def aggregate(record: dict[str, Any], results: dict[int, dict[str, Any]], now_iso: str) -> dict[str, Any]:
-    """One player's heatmaps by position and side over the sampled games, for positions with MIN_GAMES or more."""
+    """One player's heatmaps by position and side over the sampled games, for positions with MIN_GAMES or more.
+
+    A hero's heat or wards may be None: once Valve has deleted a replay, STRATZ still has the wards but nobody has
+    whole-game positions. Position and ward maps therefore count their games separately."""
     sampled = record.get("matches") or []
     played = Counter(str(position) for _, position, _ in sampled)
     positions: dict[str, Any] = {}
-    sources: Counter = Counter()
+    heat_sources: Counter = Counter()
+    ward_sources: Counter = Counter()
     for match_id, position, hero in sampled:
         result = results.get(match_id)
         player = (result or {}).get("players", {}).get(str(hero)) if isinstance(hero, int) else None
-        if not player:
-            sources["missing"] += 1
+        heat = (player or {}).get("heat")
+        wards = (player or {}).get("wards")
+        heat_sources[result["positions"] if heat is not None else "none"] += 1
+        ward_sources[player.get("wards_source", "replay") if wards is not None else "none"] += 1
+        if not player or played[str(position)] < MIN_GAMES:
             continue
-        sources[result["positions"]] += 1
-        if played[str(position)] < MIN_GAMES:
-            continue
-        bucket = positions.setdefault(str(position), {side: {"games": 0, "heat": Counter(), "wards": [Counter(), Counter()],
-                                                              "ward_counts": [0, 0]} for side in SIDES})
+        bucket = positions.setdefault(str(position), {side: {"heat_games": 0, "heat": Counter(), "ward_games": 0,
+                                                              "wards": [Counter(), Counter()], "ward_counts": [0, 0]}
+                                                       for side in SIDES})
         side = bucket["radiant" if player["radiant"] else "dire"]
-        side["games"] += 1
-        heat = player["heat"]
-        for index in range(0, len(heat), 3):
-            side["heat"][(heat[index], heat[index + 1])] += heat[index + 2]
-        wards = player["wards"]
-        for index in range(0, len(wards), 3):
-            kind = int(wards[index])
-            side["ward_counts"][kind] += 1
-            side["wards"][kind][(_cell(wards[index + 1]), _cell(wards[index + 2]))] += 1
+        if heat is not None:
+            side["heat_games"] += 1
+            for index in range(0, len(heat), 3):
+                side["heat"][(heat[index], heat[index + 1])] += heat[index + 2]
+        if wards is not None:
+            side["ward_games"] += 1
+            for index in range(0, len(wards), 3):
+                kind = int(wards[index])
+                side["ward_counts"][kind] += 1
+                side["wards"][kind][(_cell(wards[index + 1]), _cell(wards[index + 2]))] += 1
     for position, bucket in positions.items():
         for side in SIDES:
             data = bucket[side]
@@ -131,6 +137,7 @@ def aggregate(record: dict[str, Any], results: dict[int, dict[str, Any]], now_is
             data["wards"] = [_flatten(cells) for cells in data["wards"]]
         bucket["games"] = played[position]
     return {"v": VERSION, "generated_at_utc": now_iso, "bin": BIN, "min_games": MIN_GAMES, "games": len(sampled),
-            "since": record.get("since"), "sources": {"replay": sources["replay"], "stratz": sources["stratz"],
-                                                     "missing": sources["missing"]},
+            "since": record.get("since"),
+            "sources": {"positions": {key: heat_sources[key] for key in ("replay", "stratz", "none")},
+                        "wards": {key: ward_sources[key] for key in ("opendota", "replay", "stratz", "none")}},
             "positions_played": {position: played[position] for position in "12345"}, "positions": positions}

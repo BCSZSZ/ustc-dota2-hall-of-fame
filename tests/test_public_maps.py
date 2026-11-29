@@ -43,20 +43,27 @@ def test_sampled_games_join_players_by_match() -> None:
     assert sampled_games(stats) == {1: [("7", 11), ("8", 12)]}
 
 
-def test_aggregate_splits_sides_and_drops_rare_positions() -> None:
+def test_aggregate_splits_sides_counts_sources_and_drops_rare_positions() -> None:
     sampled = [[match_id, 1, 5] for match_id in range(MIN_GAMES)] + [[100, 4, 9], [101, 1, 5]]
     record = {"since": "2026-09-01", "matches": sampled}
-    radiant = {"radiant": True, "heat": [10, 10, 30], "wards": [0, 100.0, 100.0]}
-    dire = {"radiant": False, "heat": [50, 50, 20], "wards": [1, 150.0, 150.0]}
-    results = {match_id: {"positions": "replay" if match_id % 2 else "stratz",
-                          "players": {"5": radiant if match_id < 4 else dire}} for match_id in range(MIN_GAMES)}
+    radiant = {"radiant": True, "heat": [10, 10, 30], "wards": [0, 100.0, 100.0], "wards_source": "replay"}
+    dire = {"radiant": False, "heat": [50, 50, 20], "wards": [1, 150.0, 150.0], "wards_source": "opendota"}
+    # An old game: STRATZ wards, no positions anywhere.
+    old = {"radiant": False, "heat": None, "wards": [1, 150.0, 150.0], "wards_source": "stratz"}
+    results = {match_id: {"positions": "replay" if match_id < 6 else "stratz",
+                          "players": {"5": radiant if match_id < 4 else dire}} for match_id in range(MIN_GAMES - 1)}
+    results[MIN_GAMES - 1] = {"positions": "stratz", "players": {"5": old}}
     results[100] = {"positions": "replay", "players": {"9": radiant}}
     out = aggregate(record, results, "2026-11-29T00:00:00Z")
-    assert out["games"] == MIN_GAMES + 2 and out["sources"] == {"replay": 6, "stratz": 5, "missing": 1}
+    assert out["games"] == MIN_GAMES + 2
+    assert out["sources"] == {"positions": {"replay": 7, "stratz": 3, "none": 2},
+                              "wards": {"opendota": 5, "replay": 5, "stratz": 1, "none": 1}}
     assert out["positions_played"] == {"1": MIN_GAMES + 1, "2": 0, "3": 0, "4": 1, "5": 0}
     assert list(out["positions"]) == ["1"]
     position = out["positions"]["1"]
     assert position["games"] == MIN_GAMES + 1
-    assert position["radiant"] == {"games": 4, "heat": [10, 10, 120], "wards": [[18, 18, 4], []], "ward_counts": [4, 0]}
-    assert position["dire"]["games"] == MIN_GAMES - 4 and position["dire"]["heat"] == [50, 50, 120]
-    assert position["dire"]["wards"] == [[], [43, 43, 6]] and position["dire"]["ward_counts"] == [0, 6]
+    assert position["radiant"] == {"heat_games": 4, "heat": [10, 10, 120], "ward_games": 4, "wards": [[18, 18, 4], []],
+                                   "ward_counts": [4, 0]}
+    dire_side = position["dire"]
+    assert dire_side["heat_games"] == MIN_GAMES - 5 and dire_side["heat"] == [50, 50, 100]
+    assert dire_side["ward_games"] == MIN_GAMES - 4 and dire_side["wards"] == [[], [43, 43, 6]] and dire_side["ward_counts"] == [0, 6]

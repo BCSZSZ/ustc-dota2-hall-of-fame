@@ -72,12 +72,19 @@ def test_worker_parses_a_replay_and_prefers_opendota_wards(tmp_path: Path) -> No
 
 def test_worker_asks_opendota_for_a_missing_url_then_hands_over_to_stratz(tmp_path: Path) -> None:
     store, calls = Store(), []
-    client, http = opendota({2: {"players": []}}, calls)
+    client, http = opendota({2: {"players": [], "start_time": int(NOW.timestamp()) - 86400}}, calls)
     for _ in range(3):
         process_game(2, store=store, opendota=client, http=http, now=NOW, parse=fake_parse, workdir=tmp_path)
     assert [call[0] for call in calls] == ["GET", "POST", "GET", "POST", "GET"]
     state = store.objects["state/2.json"]
     assert state["route"] == "stratz" and state["requested"] == 3 and state["next"] == "2026-12-01T15:00:00Z"
+
+
+def test_worker_sends_old_games_without_a_url_straight_to_stratz(tmp_path: Path) -> None:
+    store, calls = Store(), []
+    client, http = opendota({5: {"players": [], "start_time": int(NOW.timestamp()) - 200 * 86400}}, calls)
+    assert process_game(5, store=store, opendota=client, http=http, now=NOW, parse=fake_parse, workdir=tmp_path).endswith("handed to STRATZ")
+    assert [call[0] for call in calls] == ["GET"] and store.objects["state/5.json"]["route"] == "stratz"
 
 
 def test_worker_hands_a_deleted_replay_to_stratz(tmp_path: Path) -> None:
@@ -113,7 +120,8 @@ def test_planner_queues_and_maps_rebuild_only_when_inputs_change() -> None:
     store.put_json("parsed/1.json", {"positions": "replay", "players": {"5": {"radiant": True, "heat": [1, 1, 3], "wards": []}}})
     result = run_planner(store=store, stats=stats, send=sent.append, now=NOW)
     assert sent == [2] and result["queued"] == 1 and result["maps"] == 1
-    assert store.objects["maps/7.json"]["sources"] == {"replay": 1, "stratz": 0, "missing": 1}
+    assert store.objects["maps/7.json"]["sources"] == {"positions": {"replay": 1, "stratz": 0, "none": 1},
+                                                       "wards": {"opendota": 0, "replay": 1, "stratz": 0, "none": 1}}
     assert store.objects["state/2.json"]["queued"] == "2026-12-01T12:00:00Z"
     later = NOW + timedelta(minutes=30)
     assert run_planner(store=store, stats=stats, send=sent.append, now=later)["maps"] == 0 and sent == [2]
@@ -127,7 +135,7 @@ def stratz_http(players_by_account: dict, calls: list) -> httpx.Client:
             matches = [{"id": match_id, "players": [{"stats": {"wards": [{"type": 0}]}}]} for match_id in variables["ids"]]
         else:
             player = players_by_account.get(variables["a"])
-            matches = [{"id": variables["id"], "durationSeconds": 10, "players": [player]}] if player else []
+            matches = [{"id": variables["id"], "durationSeconds": 10, "parsedDateTime": 1, "players": [player]}] if player else []
         return httpx.Response(200, json={"data": {"player": {"matches": matches}}})
     return httpx.Client(transport=httpx.MockTransport(handle))
 
@@ -148,6 +156,17 @@ def test_stratz_fills_games_whose_replay_is_gone_and_checks_ward_counts() -> Non
     assert players["9"]["wards"] == [1, 150, 150] and players["9"]["wards_source"] == "opendota"
     assert "state/3.json" not in store.objects
     assert store.objects["checks/wards.json"]["games"] == {"1:5": [1, 1]}
+
+
+def test_stratz_keeps_wards_of_old_games_without_positions() -> None:
+    store = Store()
+    stats = {"players": {"7": {"matches": [[3, 1, 5]]}}}
+    store.put_json("state/3.json", {"route": "stratz"})
+    http = stratz_http({7: {"isRadiant": False, "heroId": 5, "playbackData": None,
+                            "stats": {"wards": [{"type": 0, "positionX": 120, "positionY": 140}]}}}, [])
+    assert run_stratz(store=store, stats=stats, http=http, now=NOW)["stratz_parsed"] == 1
+    assert store.objects["parsed/3.json"]["players"]["5"] == {"radiant": False, "heat": None, "wards": [0, 120, 140],
+                                                               "wards_source": "stratz"}
 
 
 def test_stratz_marks_missing_after_repeated_empty_answers_and_retries_monthly() -> None:
