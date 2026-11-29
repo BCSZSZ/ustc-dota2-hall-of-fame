@@ -11,5 +11,5 @@ FROM --platform=linux/arm64 public.ecr.aws/lambda/python:3.12
 RUN dnf install -y java-21-amazon-corretto-headless bzip2 zstd && dnf clean all
 COPY --from=parser /src/target/stats-0.1.0.jar /opt/parser.jar
 RUN pip install --no-cache-dir httpx==0.28.1 pillow==13.0.0
-COPY public_maps.py stratz.py match_details.py aws-replays/handlers.py ${LAMBDA_TASK_ROOT}/
+COPY public_maps.py replay_events.py stratz.py match_details.py aws-replays/handlers.py ${LAMBDA_TASK_ROOT}/
 CMD ["handlers.worker"]
