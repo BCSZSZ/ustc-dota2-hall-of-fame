@@ -73,7 +73,9 @@ def test_lists_opendota_games_and_prefers_stratz_positions(tmp_path: Path) -> No
                                    "positions": {"1": [0, 0], "2": [2, 1], "3": [1, 0], "4": [1, 1], "5": [0, 0]},
                                    "heroes": [[9, 2, 1], [7, 1, 1], [5, 1, 0]], "pool_games": [4, 2],
                                    "pool": {"1": [], "2": [[9, 2, 1]], "3": [[5, 1, 0]], "4": [[7, 1, 1]], "5": []},
-                                   "position_check": [0, 1], "matches": [[1, 4, 7], [2, 2, 9], [3, 2, 9], [6, 3, 5]]}
+                                   "position_check": [0, 1], "matches": [[1, 4, 7], [2, 2, 9], [3, 2, 9], [6, 3, 5]],
+                                   "stats": [[won, at(age), *[None] * 8] for won, age in ((1, 1), (0, 2), (1, 3), (0, 6))],
+                                   "stats_check": [0, 0]}
 
 
 def test_falls_back_to_one_source_and_keeps_the_previous_record(tmp_path: Path) -> None:
@@ -109,3 +111,19 @@ def test_joins_both_match_lists(tmp_path: Path) -> None:
     assert result == {"players": 1, "failed": 0}
     assert record["positions"]["2"] == [1, 1] and record["positions"]["5"] == [1, 0]
     assert record["position_check"] == [1, 1] and record["heroes"][0] == [3, 1, 1]
+
+
+def test_per_game_numbers_prefer_opendota_and_record_agreement(tmp_path: Path) -> None:
+    numbers = {"kills": 5, "deaths": 2, "assists": 9, "gold_per_min": 500, "xp_per_min": 600, "last_hits": 200, "hero_damage": 15000}
+    listed = [{**od(1, 1, True, lane=2), **numbers}, {**od(2, 2, False, lane=2), **numbers}]
+    stratz_same = {"kills": 5, "deaths": 2, "assists": 9, "goldPerMinute": 500, "experiencePerMinute": 600, "numLastHits": 200,
+                   "heroDamage": 15000, "imp": 12}
+    histories = {7: [{**sz(1, 1, "POSITION_2", True), "players": [{"isVictory": True, "position": "POSITION_2", **stratz_same}]},
+                     {**sz(2, 2, "POSITION_2", False), "players": [{"isVictory": False, "position": "POSITION_2", **stratz_same,
+                                                                     "kills": 6, "imp": -3}]},
+                     {**sz(3, 3, "POSITION_2", True), "players": [{"isVictory": True, "position": "POSITION_2", **stratz_same}]}]}
+    refresh_position_stats(data_dir=tmp_path, account_ids=[7], opendota=OpenDota({7: listed}), stratz=stratz(histories, []), now=NOW)
+    record = read(tmp_path)["7"]
+    assert record["stats"] == [[1, at(1), 5, 2, 9, 500, 600, 200, 15000, 12], [0, at(2), 5, 2, 9, 500, 600, 200, 15000, -3],
+                               [1, at(3), 5, 2, 9, 500, 600, 200, 15000, 12]]
+    assert record["stats_check"] == [1, 2]

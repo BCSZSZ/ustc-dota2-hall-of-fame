@@ -2244,3 +2244,47 @@ a.player-card-head {
 .pos-map .draft-meta {
   margin: 6px 0 0;
 }
+
+/* Player page: normal-game trends. */
+.trends {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.trend {
+  margin: 0;
+}
+
+.trend figcaption {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.trend figcaption strong {
+  color: var(--ink);
+}
+
+.trend-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fffdf7;
+}
+
+.trend-line {
+  fill: none;
+  stroke: var(--red-700);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.trend-reference {
+  stroke: #b9a98f;
+  stroke-width: 1;
+  stroke-dasharray: 5 5;
+}

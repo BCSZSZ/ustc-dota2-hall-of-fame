@@ -70,28 +70,94 @@ function playerDetail(games, matches) {
 
 // ---------- 常规比赛 ----------
 
+const STAT_KEYS = ["k", "d", "a", "gpm", "xpm", "lh", "hd", "imp"];
+const RECENT = 20;
+const ROLLING = 10;
+
+// The sampled games with their numbers, newest first.
+function publicGames(stats) {
+  return (stats.matches ?? []).map(([, position], index) => {
+    const [won, start, ...numbers] = stats.stats?.[index] ?? [];
+    return { position, won: Boolean(won), start, ...Object.fromEntries(STAT_KEYS.map((key, at) => [key, numbers[at] ?? null])) };
+  });
+}
+
+function averageKey(games, key) {
+  const values = games.map((game) => game[key]).filter(Number.isFinite);
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+}
+
+const one = (value) => (value === null ? "—" : value.toFixed(1));
+const kdaText = (games) => ["k", "d", "a"].map((key) => one(averageKey(games, key))).join("/");
+const signed = (value) => (value === null ? "—" : `${value > 0 ? "+" : ""}${Math.round(value)}`);
+
+// A sparkline of a rolling average over the games, oldest on the left, with a dashed reference line.
+function trendChart(title, values, { min, max, reference, format }) {
+  const width = 600, height = 120, pad = 6;
+  const points = values.map((value, index) => [pad + (index / Math.max(1, values.length - 1)) * (width - 2 * pad),
+    pad + (1 - (Math.min(max, Math.max(min, value)) - min) / (max - min)) * (height - 2 * pad)]);
+  const y = pad + (1 - (reference - min) / (max - min)) * (height - 2 * pad);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  svg.setAttribute("class", "trend-chart");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${title}：最新 ${format(values.at(-1))}`);
+  svg.innerHTML = `<line x1="${pad}" x2="${width - pad}" y1="${y}" y2="${y}" class="trend-reference"/>` +
+    `<polyline points="${points.map((point) => point.join(",")).join(" ")}" class="trend-line"/>`;
+  return el("figure", { class: "trend" }, el("figcaption", {}, el("strong", {}, title), ` 最新 ${format(values.at(-1))}`), svg);
+}
+
+function rolling(games, pick) {
+  const ordered = [...games].reverse();
+  const values = [];
+  for (let end = ROLLING; end <= ordered.length; end += 1) {
+    const window = ordered.slice(end - ROLLING, end).map(pick).filter(Number.isFinite);
+    values.push(window.length ? window.reduce((sum, value) => sum + value, 0) / window.length : null);
+  }
+  return values.filter((value) => value !== null);
+}
+
 function publicOverview(accountId) {
   const stats = state.publicStats[accountId];
   if (!stats?.games) return null;
   const profile = positionProfile(state.ladder.get(accountId));
+  const games = publicGames(stats);
+  const recent = games.slice(0, RECENT);
   const rows = [1, 2, 3, 4, 5].map((position) => {
-    const [games, wins] = stats.positions?.[position] ?? [0, 0];
-    return { position, games, wins, slot: profile?.[position - 1] ?? null };
+    const [count, wins] = stats.positions?.[position] ?? [0, 0];
+    return { position, count, wins, games: games.filter((game) => game.position === position), slot: profile?.[position - 1] ?? null };
   });
   const sources = Object.entries(stats.sources ?? {}).filter(([, count]) => count).map(([name, count]) => `${name === "stratz" ? "STRATZ" : "OpenDota"} ${count} 场`).join("，");
-  return section(`最近 ${stats.games} 场常规比赛`, `${stats.since} 起，一年内天梯和非天梯的常规比赛（10 分钟以上，能判断号位）。号位来源：${sources || "—"}。不随上面的时间范围变化。`,
+  const hasNumbers = games.some((game) => game.gpm !== null);
+  const card = (label, key, format = (value) => (value === null ? "—" : rounded(value))) =>
+    statCard(label, format(averageKey(games, key)), `近 ${RECENT} 场 ${format(averageKey(recent, key))}`);
+  const check = stats.stats_check?.[1] ? `两个来源都有数字的 ${stats.stats_check[1]} 场里 ${stats.stats_check[0]} 场完全一致。` : "";
+  const winTrend = rolling(games, (game) => (game.won ? 100 : 0));
+  const impTrend = rolling(games, (game) => game.imp);
+  return section(`最近 ${stats.games} 场常规比赛`, `${stats.since} 起，一年内天梯和非天梯的常规比赛（10 分钟以上，能判断号位）。号位来源：${sources || "—"}。` +
+    `场均数据优先用 OpenDota 的，没有时用 STRATZ 的；IMP 只有 STRATZ 有。${check}不随上面的时间范围变化。`,
     el("div", {},
+      hasNumbers ? el("div", { class: "stat-cards" },
+        statCard("K/D/A", kdaText(games), `近 ${RECENT} 场 ${kdaText(recent)}`), card("GPM", "gpm"), card("XPM", "xpm"),
+        card("正补", "lh"), card("英雄伤害", "hd"), card("IMP（STRATZ）", "imp", signed)) : null,
       el("div", { class: "table-scroll" }, el("table", { class: "data-table" },
-        el("thead", {}, el("tr", {}, ["号位", "场次", "胜负", "胜率", "MMR"].map((label) => el("th", { scope: "col" }, label)))),
+        el("thead", {}, el("tr", {}, ["号位", "场次", "胜负", "胜率", "MMR", "K/D/A", "GPM", "正补", "IMP"].map((label) => el("th", { scope: "col" }, label)))),
         el("tbody", {}, rows.map((row) => el("tr", {},
           el("td", {}, `${row.position} 号位`),
-          el("td", { class: "num" }, row.games),
-          el("td", { class: "num" }, row.games ? record(row.wins, row.games) : "—"),
-          el("td", { class: "num" }, row.games ? rate(row.wins, row.games) : "—"),
-          el("td", { class: "num" }, row.slot ? `${rounded(row.slot.rating)}${row.slot.rare ? "（少打）" : ""}` : "—")))))),
+          el("td", { class: "num" }, row.count),
+          el("td", { class: "num" }, row.count ? record(row.wins, row.count) : "—"),
+          el("td", { class: "num" }, row.count ? rate(row.wins, row.count) : "—"),
+          el("td", { class: "num" }, row.slot ? `${rounded(row.slot.rating)}${row.slot.rare ? "（少打）" : ""}` : "—"),
+          el("td", { class: "num" }, row.games.length ? kdaText(row.games) : "—"),
+          el("td", { class: "num" }, row.games.length ? rounded(averageKey(row.games, "gpm")) : "—"),
+          el("td", { class: "num" }, row.games.length ? rounded(averageKey(row.games, "lh")) : "—"),
+          el("td", { class: "num" }, row.games.length ? signed(averageKey(row.games, "imp")) : "—")))))),
+      winTrend.length > 1 || impTrend.length > 1 ? el("div", { class: "trends" },
+        winTrend.length > 1 ? trendChart(`近 ${ROLLING} 场胜率`, winTrend, { min: 0, max: 100, reference: 50, format: (value) => `${Math.round(value)}%` }) : null,
+        impTrend.length > 1 ? trendChart(`近 ${ROLLING} 场平均 IMP`, impTrend, { min: -30, max: 30, reference: 0, format: signed }) : null) : null,
       stats.heroes?.length ? el("div", { class: "public-heroes" }, el("span", { class: "draft-meta" }, "最常用："),
-        stats.heroes.map(([id, games, wins]) => el("span", { class: "pc-hero", title: `${hero(id).name} ${record(wins, games)}` },
-          heroIcon(id), el("small", {}, `${games} 场`)))) : null));
+        stats.heroes.map(([id, count, wins]) => el("span", { class: "pc-hero", title: `${hero(id).name} ${record(wins, count)}` },
+          heroIcon(id), el("small", {}, `${count} 场`)))) : null));
 }
 
 // Filled in once the S3 aggregate is read.
