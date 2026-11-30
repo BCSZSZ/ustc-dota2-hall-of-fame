@@ -239,7 +239,7 @@ function positionBlock(pos, list, league, rowsByMatch, ui) {
       ["10′ 前赏金符", avg(list, (entry) => entry.row.runes?.bounty), null, leagueAvg((entry) => entry.row.runes?.bounty), "high"],
       ...roamLine(list),
     ], ui)
-    : compareTable("视野、拉野与游走", [
+    : compareTable("视野、堆野与游走", [
       ["每场假眼", avg(list, (entry) => entry.row.obs), null, leagueAvg((entry) => entry.row.obs), "high"],
       ["每场真眼", avg(list, (entry) => entry.row.sen), null, leagueAvg((entry) => entry.row.sen), "high"],
       ["假眼平均存活时间", avg(list, (entry) => entry.row.obs_life), null, leagueAvg((entry) => entry.row.obs_life), "high"],

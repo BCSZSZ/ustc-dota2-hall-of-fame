@@ -2,12 +2,12 @@
 
 import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=8";
 import { positionProfile } from "./matchmaker-model.js?v=12";
-import { laneSection } from "./positions.js?v=6";
+import { laneSection } from "./positions.js?v=7";
 import {
   LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, itemLabel, kda,
   loadData, matchHref, meanOf, playerName, playerSummary, publicHeroPool, rate, record, rounded, scoreText, scoreTip, section, methodLink,
   smoothed, sortableTable, state, statCard, titleChip, visibleMatches,
-} from "./stats-core.js?v=24";
+} from "./stats-core.js?v=25";
 
 const TABS = { league: "联赛", public: "常规比赛" };
 let tab = new URLSearchParams(location.hash.slice(1)).get("tab") === "public" ? "public" : "league";
@@ -221,7 +221,7 @@ function deathTable(entries) {
 function fightTable(entries) {
   return numbersTable(entries, "fight", [
     ["参战率", "teamfight_participation", (n) => share(value(n, "teamfight_participation")), "只有录像有"],
-    ["拉野", "camps_stacked", (n) => fixed(value(n, "camps_stacked"))],
+    ["堆野", "camps_stacked", (n) => fixed(value(n, "camps_stacked"))],
     ["神符", "rune_pickups", (n) => fixed(value(n, "rune_pickups"))],
     ["开雾", "smokes", (n) => fixed(value(n, "smokes")), "只有录像有"],
     ["晕眩（秒）", "stuns", (n) => fixed(value(n, "stuns"), 0), "只有录像有"],

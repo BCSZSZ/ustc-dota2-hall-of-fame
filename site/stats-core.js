@@ -201,13 +201,13 @@ const DIMENSIONS = [
 // above only describe playing style. Matches STRATZ never scores use imp-model.js's estimate.
 //
 // The 0-100 score starts from a split normal CDF: 100·Φ(IMP / 20) at or above 0 and 100·Φ(IMP / 30)
-// below. League IMP is close to normal around STRATZ's 0 (130 players: mean −3.9, SD 19.3, skew 0.07;
-// a normal with SD 20 is within 0.042 of its CDF), so the upper half reads as the share of same-bracket
-// games an IMP beats; the wider lower half keeps poor games out of single digits. On top of that
+// below. League IMP is close to normal around STRATZ's 0 (2026-11-30, 280 players: mean −6.5, SD 21.4,
+// skew 0.19; RMS about 0 is 19.0 above and 24.4 below), so the upper half roughly reads as the share of
+// same-bracket games an IMP beats; the wider lower half keeps poor games out of single digits. On top of that
 // every score gets +10, tapering to nothing at the top so it never passes 100: below 0 the score is
 // 10 + 100·Φ(IMP / 30) (10-60), from 0 up it is 60 + 80·(Φ(IMP / 20) − 0.5) (60-100).
-// Grades are fixed score bands, which are fixed IMP cut-offs: S ≥ 92 (+25.6), A ≥ 80 (+13.5),
-// B ≥ 60 (0), C ≥ 40 (−15.7).
+// Grades are fixed score bands, which are fixed IMP cut-offs: S ≥ 92 (+24.93), A ≥ 80 (+13.10),
+// B ≥ 60 (−0.38), C ≥ 40 (−16.17), on the rounded score.
 const IMP_SD_ABOVE = 20;
 const IMP_SD_BELOW = 30;
 const IMP_TIP = "评分由 STRATZ IMP 换算：IMP 比较同段位、同英雄、同号位的玩家，0 为平均，对应 60 分；高于平均按标准差 20 的正态换算并逐渐逼近 100，低于平均按标准差 30 放缓扣分，最低约 10 分";
@@ -293,7 +293,7 @@ const scoreTip = (player) => (!Number.isFinite(player.imp) ? "这场还没有 IM
   : player.impEstimated ? `估算 IMP ${impText(player.imp)}（STRATZ 没给这场 IMP，按本站模型估算） · ${IMP_TIP}`
     : `IMP ${impText(player.imp)} · ${IMP_TIP}`);
 const gradeBadge = (player) => (player.grade
-  ? el("span", { class: `grade grade-${player.grade}`, title: `评级 ${player.grade}：S ≥ 92，A ≥ 80，B ≥ 60，C ≥ 40，其余 D（约合 IMP +25、+13、0、−16）` }, player.grade)
+  ? el("span", { class: `grade grade-${player.grade}`, title: `评级 ${player.grade}：S ≥ 92，A ≥ 80，B ≥ 60，C ≥ 40，其余 D（约合 IMP +25、+14、0、−16）` }, player.grade)
   : null);
 // A match is a comeback when the winners' win chance dropped to this percentage or lower.
 const COMEBACK_CHANCE = 20;

@@ -67,3 +67,104 @@
 :target {
   scroll-margin-top: 16px;
 }
+
+/* Display formulas (native MathML), with the symbols explained underneath. */
+.formula {
+  margin: 8px 0 10px;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border-left: 3px solid var(--gold-500);
+  border-radius: 4px;
+  background: #fbf0dc;
+}
+
+.formula math {
+  font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", math;
+  font-size: 1.12em;
+}
+
+.formula math[display="block"] {
+  margin: 4px 0;
+}
+
+.formula-where {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+/* Process flows: numbered steps joined by a line; each step may name its output. */
+.flow {
+  margin: 8px 0 12px;
+  padding: 0;
+  list-style: none;
+  counter-reset: flow;
+}
+
+.flow > li {
+  position: relative;
+  margin: 0;
+  padding: 0 0 10px 34px;
+  counter-increment: flow;
+}
+
+.flow > li::before {
+  content: counter(flow);
+  position: absolute;
+  top: 2px;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--paper);
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 22px;
+  text-align: center;
+  background: var(--red-800);
+}
+
+.flow > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 26px;
+  bottom: 2px;
+  left: 10px;
+  border-left: 2px solid var(--line);
+}
+
+.flow-out {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.methods-table.num td:not(:first-child),
+.methods-table.num th:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.methods-table-wrap {
+  overflow-x: auto;
+}
+
+.methods-code {
+  margin: 8px 0 10px;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border-radius: 4px;
+  font-size: 0.86rem;
+  line-height: 1.6;
+  background: #f4e6cf;
+}
+
+.methods-asof {
+  color: var(--muted);
+  font-size: 0.88rem;
+}
