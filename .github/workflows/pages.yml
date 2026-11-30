@@ -121,6 +121,9 @@ jobs:
           done
           exit 1
 
+      - name: Hash every file for the service worker
+        run: python build_manifest.py site
+
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v6
 

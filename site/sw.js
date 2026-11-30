@@ -1,9 +1,12 @@
-// Serves the site's own files from Cache Storage so a repeat visit needs no network round trip.
-// Images and versioned files (?v=) never change under the same URL, so they are kept as first fetched.
-// Pages and data are shown from the cache and refreshed in the background: a new collection appears on the
-// next visit. Bump CACHE to drop everything, e.g. after replacing an image or changing a data format; a visitor
-// can do the same for themselves with the "强制刷新" button (refresh.js).
-const CACHE = "hof-2";
+// Keeps the site's files in Cache Storage and asks the server one question per page load: has version.json
+// changed? build_manifest.py writes it at deploy with a short content hash of every file. Each navigation
+// (F5 or following a link) checks it again, which costs a 304 when nothing changed; files whose hash changed
+// are dropped and fetched again, everything else is served locally. A file is only cached when its content
+// matches the manifest, so a stale copy from the HTTP cache or the CDN never sticks.
+const CACHE = "hof-3";
+const scope = new URL(self.registration.scope);
+const MANIFEST = new URL("version.json", scope).href;
+let checked = null; // the latest check, resolving to the manifest in force (null when there is none)
 
 self.addEventListener("install", () => self.skipWaiting());
 
@@ -12,24 +15,58 @@ self.addEventListener("activate", (event) => event.waitUntil((async () => {
   await self.clients.claim();
 })()));
 
+// A query (?id=, ?v=) never changes which file is served, and a folder serves its index.html.
+function pathOf(url) {
+  const path = url.pathname.slice(scope.pathname.length);
+  return path === "" || path.endsWith("/") ? `${path}index.html` : path;
+}
+
+async function check() {
+  const cache = await caches.open(CACHE);
+  const stored = await cache.match(MANIFEST);
+  const old = stored ? await stored.json() : null;
+  let fresh;
+  try {
+    const response = await fetch(MANIFEST, { cache: "no-cache" });
+    if (!response.ok) return old;
+    fresh = await response.json();
+  } catch {
+    return old; // offline: keep serving what is cached
+  }
+  if (JSON.stringify(old) === JSON.stringify(fresh)) return fresh;
+  for (const request of await cache.keys()) {
+    const path = pathOf(new URL(request.url));
+    if (request.url !== MANIFEST && (!old || old[path] !== fresh[path])) await cache.delete(request);
+  }
+  await cache.put(MANIFEST, new Response(JSON.stringify(fresh)));
+  return fresh;
+}
+
+async function hashOf(response) {
+  const digest = await crypto.subtle.digest("SHA-256", await response.arrayBuffer());
+  return [...new Uint8Array(digest).slice(0, 4)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function serve(event, path) {
+  const manifest = await checked;
+  const cache = await caches.open(CACHE);
+  const key = new URL(path, scope).href;
+  const cached = await cache.match(key);
+  if (cached) return cached;
+  // "no-cache" skips the browser's HTTP cache, where GitHub Pages lets an old copy live for 10 minutes.
+  const response = await fetch(event.request, { cache: "no-cache" });
+  if (response.ok && manifest?.[path]) {
+    event.waitUntil((async () => {
+      const copy = response.clone();
+      if (await hashOf(copy.clone()) === manifest[path]) await cache.put(key, copy);
+    })());
+  }
+  return response;
+}
+
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
-  if (event.request.method !== "GET" || url.origin !== location.origin) return;
-  // A page's HTML is the same for every query (?id=…), so one copy serves them all.
-  const key = event.request.mode === "navigate" ? url.origin + url.pathname : event.request;
-  const fixed = url.searchParams.has("v") || url.pathname.includes("/img/");
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const cached = await cache.match(key);
-    if (cached && fixed) return cached;
-    // "no-cache" asks the server (a cheap 304 when unchanged) instead of taking the browser's HTTP cache, which
-    // GitHub Pages lets keep a file for 10 minutes; this cache is then the only one between the site and the server.
-    const fresh = fetch(event.request, { cache: "no-cache" }).then((response) => {
-      if (response.ok) event.waitUntil(cache.put(key, response.clone()));
-      return response;
-    });
-    if (!cached) return fresh;
-    event.waitUntil(fresh.catch(() => {}));
-    return cached;
-  })());
+  if (event.request.method !== "GET" || !url.href.startsWith(scope.href) || url.href === MANIFEST) return;
+  if (event.request.mode === "navigate" || !checked) checked = check().catch(() => null);
+  event.respondWith(serve(event, pathOf(url)));
 });

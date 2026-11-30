@@ -8,3 +8,6 @@ __pycache__/
 *.pyc
 
 replays/
+
+# Written at deploy by build_manifest.py
+site/version.json
