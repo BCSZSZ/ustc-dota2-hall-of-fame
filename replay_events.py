@@ -350,10 +350,10 @@ def build_lane_index(data_dir: Path) -> int:
     Writes site/data/lanes.json and site/data/positions.json. The lane comes from site/data/lane_overrides.json
     when set there, then from the replay, then from OpenDota. Where the replay (or a manual lane) puts two teammates
     in a side lane, the one with more last hits at 10:00 (then more gold) is that lane's core (1 in the safe lane,
-    3 in the off lane) and the other its support (5 or 4); a lone mid laner is 2. On the 2026-11 matches this agreed
+    3 in the off lane) and the other its support (5 or 4); a lone mid laner is 2. On the first 2026-11 matches this agreed
     with STRATZ's positions on all 128 slots both had, where OpenDota's estimate had swapped a safe-lane core with
-    an off-lane support. Elsewhere positions are OpenDota's estimate, except a jungler and the teammate left alone
-    in the lane its side is short in: whichever had more net worth at 10:00 is that lane's core and the other its
+    an off-lane support; on 2026-11-30 it agreed on 278 of 280 (the two were one jungler rule call). Elsewhere positions are OpenDota's estimate, except a jungler and the teammate left alone
+    in the lane its side is short in: the jungler is that lane's core if its net worth at 10:00 is at least the teammate's and the other its
     support.
     site/data/position_overrides.json overrides both. A jungler is grouped with that short lane (column "group";
     "lane" stays "jungle"), so it is paired and counted there. Counterparts pair core with core and support with

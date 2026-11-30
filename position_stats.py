@@ -1,9 +1,9 @@
-"""Each league player's recent public games by position (site/data/position-stats.json).
+"""Each league player's recent normal games (常规比赛) by position (site/data/position-stats.json).
 
 Both sources' match lists are joined (STRATZ misses some accounts entirely, OpenDota knows few lanes). Each
 match takes STRATZ's position when STRATZ has one, otherwise one derived from OpenDota's lane and last hits,
-which agreed with STRATZ on 96% of 537 overlapping league-player matches in 2026-11; every run records how
-often the two agree. The draft tool turns each position's win rate into a
+which agreed with STRATZ on 96% of 537 overlapping league-player matches in 2026-11 (95.5% of 1487 on
+2026-11-30); every run records how often the two agree. The draft tool turns each position's win rate into a
 per-position rating; positions played fewer than POSITION_MIN_GAMES times (site/matchmaker-model.js) count as
 rarely played.
 """
