@@ -1,13 +1,13 @@
 // Player page: player.html?id=<account_id>[&from=YYYY-MM-DD&to=YYYY-MM-DD].
 
-import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=7";
+import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=8";
 import { positionProfile } from "./matchmaker-model.js?v=12";
-import { laneSection } from "./positions.js?v=5";
+import { laneSection } from "./positions.js?v=6";
 import {
   LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, itemLabel, kda,
-  loadData, matchHref, meanOf, playerName, playerSummary, publicHeroPool, rate, record, rounded, scoreText, scoreTip, section,
+  loadData, matchHref, meanOf, playerName, playerSummary, publicHeroPool, rate, record, rounded, scoreText, scoreTip, section, methodLink,
   smoothed, sortableTable, state, statCard, titleChip, visibleMatches,
-} from "./stats-core.js?v=23";
+} from "./stats-core.js?v=24";
 
 const TABS = { league: "联赛", public: "常规比赛" };
 let tab = new URLSearchParams(location.hash.slice(1)).get("tab") === "public" ? "public" : "league";
@@ -18,7 +18,7 @@ function leagueMaps(games) {
   leagueEntries(games).then((entries) => {
     body.replaceChildren(entries.length ? positionMaps(el, entries) : el("p", { class: "draft-meta" }, "这些比赛还没有号位数据。"));
   });
-  return section("位置与眼位", "按这名选手在所选时间内每场打的号位分开统计，没有场数下限。位置是本站解析的录像里整局每秒的位置，只计存活时间；眼位是 OpenDota 解析的插眼位置。天辉和夜魇分开画，左边天辉、右边夜魇。", body);
+  return section("位置与眼位", ["左边天辉、右边夜魇。", methodLink("maps")], body);
 }
 
 function playerDetail(games, matches) {
@@ -134,8 +134,7 @@ function publicOverview(accountId) {
   const check = stats.stats_check?.[1] ? `两个来源都有数字的 ${stats.stats_check[1]} 场里 ${stats.stats_check[0]} 场完全一致。` : "";
   const winTrend = rolling(games, (game) => (game.won ? 100 : 0));
   const impTrend = rolling(games, (game) => game.imp);
-  return section(`最近 ${stats.games} 场常规比赛`, `${stats.since} 起，一年内天梯和非天梯的常规比赛（10 分钟以上，能判断号位）。号位来源：${sources || "—"}。` +
-    `场均数据优先用 OpenDota 的，没有时用 STRATZ 的；IMP 只有 STRATZ 有。${check}不随上面的时间范围变化。`,
+  return section(`最近 ${stats.games} 场常规比赛`, [`${stats.since} 起。号位来源：${sources || "—"}。${check}`, methodLink("public-overview")],
     el("div", {},
       hasNumbers ? el("div", { class: "stat-cards" },
         statCard("K/D/A", kdaText(games), `近 ${RECENT} 场 ${kdaText(recent)}`), card("GPM", "gpm"), card("XPM", "xpm"),
@@ -274,21 +273,19 @@ function publicReplaySections(accountId) {
     note.textContent = `数据来自最近 ${data.games} 场常规比赛（${data.since} 起）。` +
       `位置：${heat.replay} 场来自本站解析的录像，${heat.stratz} 场来自 STRATZ，其余 ${heat.none} 场暂无。` +
       `眼位：${wards.opendota} 场来自 OpenDota，${wards.replay} 场来自本站解析，${wards.stratz} 场来自 STRATZ，其余 ${wards.none} 场暂无。` +
-      "暂无的比赛还在排队处理，或者录像已被删除：Valve 约三个月后删除录像，之后整局位置谁都拿不到；死亡、出装、对线和眼位还能从 STRATZ 取。" +
-      `不足 ${data.min_games} 场的号位不统计${rare.length ? `（${rare.join("、")}）` : ""}。每小时更新，${data.generated_at_utc.slice(0, 16).replace("T", " ")} UTC 生成。` +
-      "地图用最新版本，跨版本的比赛也画在同一张图上。";
+      `不足 ${data.min_games} 场的号位不统计${rare.length ? `（${rare.join("、")}）` : ""}。${data.generated_at_utc.slice(0, 16).replace("T", " ")} UTC 生成。`;
     if (!entries.length) {
       body.replaceChildren(el("p", { class: "draft-meta" }, `没有达到 ${data.min_games} 场的号位。`));
       return;
     }
     body.replaceChildren(positionMaps(el, entries));
     extra.replaceChildren(
-      el("p", { class: "draft-meta" }, "下面每一格只统计有这项数据的比赛，分子分母都不计入缺数据的比赛（例如录像已删、或来源没有这一项）；数字下的“N 场”就是这一格用到的比赛数。"),
-      section("对线", "对线期按 10:00 的数据统计。对位：同一路对面的核心对核心、辅助对辅助（一路里正补多的算核心；STRATZ 的比赛用它的分路和角色）。", laneTable(entries)),
-      section("视野", "眼位数量来自 OpenDota、本站解析或 STRATZ；存活时间和被排只有录像里有。", visionTable(entries)),
+      el("p", { class: "draft-meta" }, "数字下的“N 场”是这一格用到的比赛数。", methodLink("public-replays")),
+      section("对线", null, laneTable(entries)),
+      section("视野", null, visionTable(entries)),
       section("死亡", null, deathTable(entries)),
-      section("团战与资源", "参战率、开雾、晕眩和肉山只有本站解析的录像有；拉野和神符 STRATZ 也有。", fightTable(entries)),
-      section("出装节奏", "最常用英雄的核心装备平均第一次购买时间，和其他联赛选手常规比赛里同一英雄的平均时间比较（其他人买过 3 次以上才比）。只列自己买过两次以上的。", itemSection(data.heroes ?? {}, benchmarks)));
+      section("团战与资源", null, fightTable(entries)),
+      section("出装节奏", null, itemSection(data.heroes ?? {}, benchmarks)));
   });
   return [section("位置、眼位与死亡", null, el("div", {}, note, body)), extra];
 }

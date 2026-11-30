@@ -7,8 +7,8 @@
     <meta name="description" content="科大 Dota 2 内战的 BP 建议：双方绝活英雄，结合版本强势英雄给出 ban 和 pick 建议。" />
     <title>BP 建议 · 科大光荣榜</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=20261130-1" />
-    <link rel="stylesheet" href="./matchmaker.css?v=11" />
+    <link rel="stylesheet" href="./styles.css?v=20261130-2" />
+    <link rel="stylesheet" href="./matchmaker.css?v=12" />
     <link rel="preconnect" href="https://408sq8skz1.execute-api.ap-northeast-1.amazonaws.com" crossorigin />
     <link rel="modulepreload" href="./bp-model.js?v=3" />
     <link rel="modulepreload" href="./matchmaker-model.js?v=12" />
@@ -21,7 +21,7 @@
       // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
       if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("./sw.js");
     </script>
-    <script src="./bp.js?v=7" type="module"></script>
+    <script src="./bp.js?v=8" type="module"></script>
   </head>
   <body class="draft-page">
     <header class="draft-header">
@@ -30,6 +30,7 @@
           <a class="draft-back" href="./"><span aria-hidden="true">←</span> 科大光荣榜</a>
           <a class="draft-back" href="./matchmaker.html">选马工具 <span aria-hidden="true">→</span></a>
           <a class="draft-back" href="./stats.html">数据 <span aria-hidden="true">→</span></a>
+          <a class="draft-back" href="./methods.html">方法说明 <span aria-hidden="true">→</span></a>
         </nav>
         <h1>BP 建议</h1>
         <p>从名单里勾选十个人分成两队，先看预计胜率和双方每个号位的绝活英雄，再分别站在甲队、乙队的立场给出 ban 和 pick 建议。</p>
@@ -86,15 +87,7 @@
         <div class="bp-columns" id="bpAdviceColumns"></div>
       </section>
 
-      <details class="draft-rules">
-        <summary>BP 建议怎么算</summary>
-        <p>预计胜率：和选马工具一样，按两队的阵容 MMR（各号位 MMR 按优先级加权）用 Elo 公式算，尺度按联赛历史校准。</p>
-        <p>英雄池：每天从 OpenDota（最多 300 场）和 STRATZ（最多 300 场）取每人近一年的常规比赛（天梯和非天梯都算，10 分钟以上），合并去重，号位优先用 STRATZ 的判断，否则按 OpenDota 的分路和每分钟正补推断，按号位记每个英雄的场数和胜场。算某人某号位的英雄时，这个号位的场次全算，其他号位的场次算一半。</p>
-        <p>版本强势：每天同时从 STRATZ 取超凡入圣和冠绝一世最近两周排位里每个号位每个英雄的场数和胜场，从 OpenDota 取同分段不分号位的场数和胜场。胜率先加 400 场 50% 的虚拟比赛收缩，减去 50% 是版本优势（百分点）。某号位的版本优势按 STRATZ 这个号位的数字算，再向 OpenDota 的整体水平移一半（两边整体胜率的差的一半），两个来源都算进去；在这个号位出场率不到 2% 的不算。哪个来源某天取不到，就沿用它上一次的数据。</p>
-        <p>拿手值（百分点）＝ 熟练度 ×（4 ＋ 本人这个英雄的胜率减本人总胜率，按 10 场收缩）＋ 版本优势。熟练度 ＝ 场数 ÷（场数 ＋ 8），8 场时为一半。</p>
-        <p>Ban：对面每个英雄取对面最拿手的人的拿手值，再加第二个会玩的人的 25%；对面没人玩、但版本优势很大的英雄按版本优势的 70% 计。Pick：本方最拿手的人的拿手值，再加对面拿手值的 50%（抢下来对面就用不了）。分数 3 以上才推荐，ban 和 pick 各列最多 5 个，不够不凑；针对同一个对手的 ban、给同一个人的 pick 最多 2 个。</p>
-        <p>两个列表互不排除：联赛是队长模式，ban 和 pick 交替进行（每方 7 ban、5 pick，先 ban 的一方也先选），同一个英雄既可以先 ban 掉，也可以用一选拿下，所以两边都想要的英雄会同时出现在两个列表里，标“两边都想要”。具体顺序由队长决定，这里不模拟。</p>
-      </details>
+      <p class="draft-rules"><a href="./methods.html#bp">BP 建议怎么算</a></p>
     </main>
   </body>
 </html>

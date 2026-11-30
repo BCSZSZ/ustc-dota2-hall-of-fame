@@ -20,10 +20,11 @@ test("each module is imported under one version, so pages never load two copies"
 test("every page preloads exactly its entry module's imports", () => {
   for (const page of readdirSync(site).filter((name) => name.endsWith(".html"))) {
     const html = read(page);
-    const entry = html.match(/<script src="\.\/([^"]+)" type="module">/)[1];
+    // A static page (methods.html) has no entry module and preloads nothing.
+    const entry = html.match(/<script src="\.\/([^"]+)" type="module">/)?.[1];
     const graph = new Set();
     const visit = (spec) => importsOf(spec).forEach((child) => graph.has(child) || (graph.add(child), visit(child)));
-    visit(entry);
+    if (entry) visit(entry);
     const preloaded = [...html.matchAll(/<link rel="modulepreload" href="\.\/([^"]+)"/g)].map((match) => match[1]);
     assert.deepEqual(new Set(preloaded), graph, page);
   }

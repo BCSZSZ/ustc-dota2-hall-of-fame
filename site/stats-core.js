@@ -134,6 +134,9 @@ function sortableTable(id, columns, rows, defaultKey) {
   );
 }
 
+// "说明" link to a section of methods.html, which holds every method explanation the pages used to repeat.
+const methodLink = (anchor, text = "说明") => el("a", { class: "method-link", href: `./methods.html#${anchor}` }, text);
+
 function section(title, note, ...content) {
   return el("div", { class: "stats-section" }, el("h2", {}, title), note ? el("p", { class: "draft-meta" }, note) : null, content);
 }
@@ -290,7 +293,7 @@ const scoreTip = (player) => (!Number.isFinite(player.imp) ? "这场还没有 IM
   : player.impEstimated ? `估算 IMP ${impText(player.imp)}（STRATZ 没给这场 IMP，按本站模型估算） · ${IMP_TIP}`
     : `IMP ${impText(player.imp)} · ${IMP_TIP}`);
 const gradeBadge = (player) => (player.grade
-  ? el("span", { class: `grade grade-${player.grade}`, title: `评级 ${player.grade}：S ≥ 92（IMP ≥ +25.6），A ≥ 80（+13.5），B ≥ 60（0），C ≥ 40（−15.7），其余 D` }, player.grade)
+  ? el("span", { class: `grade grade-${player.grade}`, title: `评级 ${player.grade}：S ≥ 92，A ≥ 80，B ≥ 60，C ≥ 40，其余 D（约合 IMP +25、+13、0、−16）` }, player.grade)
   : null);
 // A match is a comeback when the winners' win chance dropped to this percentage or lower.
 const COMEBACK_CHANCE = 20;
@@ -318,7 +321,7 @@ const topOf = (match, player, value, floor = 0) => (value(player) ?? -Infinity) 
 // In priority order. Each title goes to at most one player per match: the most typical
 // qualifier by `pick`, or the next one if that player already holds four titles.
 const TITLES = [
-  { name: "SMVP", tip: "胜方评分最高，且达到 95（IMP +30）", test: (m, p) => isMvp(m, p) && m.smvp, pick: () => 0 },
+  { name: "SMVP", tip: "胜方 IMP 最高，且达到 +30（评分约 95）", test: (m, p) => isMvp(m, p) && m.smvp, pick: () => 0 },
   { name: "MVP", tip: "胜方评分最高的人", test: (m, p) => isMvp(m, p) && !m.smvp, pick: () => 0 },
   { name: "带队翻盘", tip: "翻盘局里胜方评分最高的人（胜方胜率曾跌到 20% 以下）", test: (m, p) => m.comeback !== null && m.comeback !== undefined &&
     won(m, p) && Number.isFinite(p.imp) && rankIn(teamOf(m, p).filter((o) => Number.isFinite(o.imp)), p, (o) => o.imp) === 1, pick: (m, p) => p.imp },
@@ -673,7 +676,7 @@ export {
   DAY_SECONDS, MIN_RATE_GAMES, DIMENSIONS, LANE_ROLES, LANE_TEXT, IMP_TIP, TITLES,
   state, el, hero, item, playerName, isRadiant, won, minutes, picture, heroIcon, itemIcon, heroLabel, itemLabel,
   matchHref, playerHref, playerLink, formatDate, formatDuration, dateInput, record, rate, smoothed, percent, average,
-  kda, sortableTable, section, statCard, visibleMatches, playerRow, teamPanel, meanOf, isMvp, scoreText, scoreTip, impText, gradeBadge, comebackTag, estimateTag,
+  kda, sortableTable, section, methodLink, statCard, visibleMatches, playerRow, teamPanel, meanOf, isMvp, scoreText, scoreTip, impText, gradeBadge, comebackTag, estimateTag,
   gradeOf, titleChip, averageDims, radar, mvpBadge, winText, laneSummary, averageOf, rounded, positionChart,
   dimensionBars, gamesOf, playerSummary, publicHeroPool, loadData, rangeParams, bindRange,
 };

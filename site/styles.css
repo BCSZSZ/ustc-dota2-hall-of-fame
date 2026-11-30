@@ -1130,3 +1130,11 @@ footer p {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Links to the matching section of methods.html, in place of in-page explanations. */
+.method-link {
+  margin-left: 8px;
+  font-size: 0.85rem;
+  font-weight: 400;
+  white-space: nowrap;
+}

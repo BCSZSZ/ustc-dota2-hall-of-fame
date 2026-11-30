@@ -306,14 +306,14 @@ export function matchMap(match, detail, ui) {
       const total = heat ? drawHeat(context, heat, view.slots, view.phase, view.skipLaning) : 0;
       canvas.setAttribute("aria-label", "英雄位置热力图");
       note.replaceChildren(fullGame
-        ? `整局位置，来自本站解析的录像，每秒采样一次，只计存活时间。颜色越暖表示停留越久（对数刻度）。当前选择共 ${Math.round(total / 60)} 分钟的位置${view.skipLaning ? "（已去掉前 6 分钟）" : ""}。`
-        : "前 10 分钟位置（OpenDota 对线期数据，含开局前 90 秒）。录像下载并解析完成后，这里会自动换成整局热力图。");
+        ? `整局位置，当前选择共 ${Math.round(total / 60)} 分钟${view.skipLaning ? "（已去掉前 6 分钟）" : ""}，越暖停留越久。`
+        : "前 10 分钟位置（OpenDota），录像解析后换成整局。", el("a", { class: "method-link", href: "./methods.html#maps-heat" }, "说明"));
       if (!total) note.append(" 当前选择没有位置数据。");
     } else {
       visible = wards.filter((ward) => view.slots.has(String(ward.slot)) && view.kinds.has(ward.kind));
       drawWards(context, visible);
       canvas.setAttribute("aria-label", "眼位分布图");
-      note.replaceChildren("圆点是假眼，方块是真眼；绿色是天辉，红色是夜魇。颜色深浅表示存活时间：越淡越早被排，存活超过 90% 时长（假眼 6 分钟、真眼 7 分钟）颜色最深；✨ 表示活到自然消失、没被排掉。悬停查看详情。");
+      note.replaceChildren("圆点假眼、方块真眼；颜色越深活得越久，✨ 没被排。悬停查看详情。", el("a", { class: "method-link", href: "./methods.html#maps-wards" }, "说明"));
       const table = wardSummary(match, wards, ui);
       if (table) summary.append(table);
       else summary.append(el("p", { class: "draft-meta" }, "这场没有眼位记录。"));

@@ -264,7 +264,7 @@ function calculate() {
   adviceColumns.replaceChildren(adviceColumn("A", lineups.A, lineups.B), adviceColumn("B", lineups.B, lineups.A));
   const updated = (key) => heroMeta?.[key]?.slice(0, 10) ?? "无";
   metaNote.textContent = heroMeta
-    ? `版本数据：${heroMeta.bracket_label ?? "高分段"}，STRATZ 最近 2 周分号位胜率（${updated("positions_updated_utc")} 更新）和 OpenDota 整体胜率（${updated("overall_updated_utc")} 更新）综合。先看甲队立场，再看乙队立场。同一英雄可以同时在 ban 和 pick 里：标“两边都想要”的，先 ban 掉或用一选拿下。`
+    ? `版本数据：${heroMeta.bracket_label ?? "高分段"}，STRATZ 最近 2 周分号位胜率（${updated("positions_updated_utc")} 更新）和 OpenDota 整体胜率（${updated("overall_updated_utc")} 更新）综合。`
     : "版本数据读取失败，只按双方的英雄池推荐。";
   poolsSection.hidden = false;
   adviceSection.hidden = false;

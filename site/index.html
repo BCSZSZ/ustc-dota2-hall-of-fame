@@ -10,7 +10,7 @@
     />
     <title>科大光荣榜 · Dota 2 内战战绩</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=20261130-1" />
+    <link rel="stylesheet" href="./styles.css?v=20261130-2" />
     <link rel="preconnect" href="https://408sq8skz1.execute-api.ap-northeast-1.amazonaws.com" crossorigin />
     <link rel="modulepreload" href="./shared-mmr.js?v=4" />
     <link rel="preload" href="./data/league.json" as="fetch" crossorigin />
@@ -45,6 +45,7 @@
           <a class="hero-matchmaker" href="./matchmaker.html">选马工具 <span aria-hidden="true">→</span></a>
           <a class="hero-matchmaker" href="./mmr.html">玩家登记 <span aria-hidden="true">→</span></a>
           <a class="hero-matchmaker" href="./stats.html">数据 <span aria-hidden="true">→</span></a>
+          <a class="hero-matchmaker" href="./methods.html">方法说明 <span aria-hidden="true">→</span></a>
         </nav>
       </div>
     </header>
@@ -129,9 +130,7 @@
             <p class="eyebrow">论功行赏</p>
             <h2 id="statsTitle">玩家统计</h2>
           </div>
-          <p class="panel-caption">
-            排名采用 Beta(1,1) 贝叶斯平滑：以 50% 初始胜率（等效一胜一负）进行校正，修正胜率 =（胜场 + 1）÷（总场数 + 2）；同分依次比较胜场、总场数。表中显示真实胜率。
-          </p>
+          <p class="panel-caption">表中显示真实胜率。<a class="method-link" href="./methods.html#winrate-smoothing">排名方法</a></p>
         </div>
         <div class="table-scroll">
           <table class="stats-table">
@@ -184,10 +183,8 @@
       <section class="source-strip" aria-label="数据说明">
         <div class="source-icon">源</div>
         <div>
-          <strong>数据来自 OpenDota 公开接口</strong>
-          <p>
-            每天 JST 10:00 自动刷新联赛 19224，并查询 Steam 公开昵称。个人和组队战绩按完整比赛中可识别的 Account ID 统计。
-          </p>
+          <strong>数据来自 OpenDota 和 STRATZ</strong>
+          <p>联赛 19224，新比赛约 10 分钟内入册。比赛范围、数据来源和全部算法见<a href="./methods.html">方法说明</a>。</p>
         </div>
       </section>
     </main>

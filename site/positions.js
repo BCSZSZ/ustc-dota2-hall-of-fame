@@ -4,7 +4,7 @@
 
 import {
   CHART_MINUTES, DEATH_KIND, RESULT_TEXT, ROLE_NAME, ROLES, clock, diff, diffChart, loadLanes, mean, signed,
-} from "./lanes.js?v=10";
+} from "./lanes.js?v=11";
 
 const POSITION_NAME = { 1: "1 号位 · 核心", 2: "2 号位 · 核心", 3: "3 号位 · 核心", 4: "4 号位 · 辅助", 5: "5 号位 · 辅助" };
 const REGION_NAME = { own_base: "己方基地", own_half: "己方半场", river: "河道", enemy_half: "敌方半场", enemy_base: "敌方基地" };
@@ -291,12 +291,10 @@ export function laneSection(games, matches, ui) {
     const loose = count(mine, (entry) => entry.row.role === "jungle");
     box.replaceChildren(
       el("h3", { class: "lane-layer" }, "三路概况"),
-      el("p", { class: "draft-meta" }, "这一路双方 10 分钟经济总和领先 10% 以上为优，落后 10% 以上为劣。分路按录像里 2:00–8:00 的位置判定，打野归入本队少人的那一路。",
-        loose ? ` 另有 ${loose} 场打野没有归入某一路。` : ""),
+      el("p", { class: "draft-meta" }, loose ? `另有 ${loose} 场打野没有归入某一路。` : "", el("a", { class: "method-link", href: "./methods.html#lanes-result" }, "说明")),
       el("div", { class: "lane-slot-grid" }, ROLES.map(([role, label]) => laneOverview(mine.filter((entry) => entry.row.role === role), label, ui))),
       el("h3", { class: "lane-layer" }, "号位表现"),
-      el("p", { class: "draft-meta" }, "对线期指 10 分钟前。对位是对线期同一路对面同类（核心或辅助）的英雄；联赛同号位是所选时间内所有打这个号位的出场。",
-        "表格里本人一栏绿色表示比联赛同号位平均好 5% 以上、红色表示差 5% 以上（时间类越早越好，死亡越少越好）。"),
+      el("p", { class: "draft-meta" }, "绿色好于联赛同号位平均 5% 以上，红色差 5% 以上。", el("a", { class: "method-link", href: "./methods.html#lanes-player" }, "说明")),
       ...(positions.length ? positions.map(([pos, list]) => positionBlock(pos, list, everyone.filter((entry) => entry.game.player.pos === pos), rowsByMatch, ui))
         : [el("p", { class: "draft-meta" }, "没有号位数据。")]));
   });

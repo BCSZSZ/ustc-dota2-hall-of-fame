@@ -200,10 +200,7 @@ export function laneReview(match, detail, ui) {
     const context = { ...ui, player };
     const loose = mine.filter((row) => row.group === "jungle");
     box.replaceChildren(...[
-      el("p", { class: "draft-meta" },
-        "分路按录像里 2:00–8:00 的位置判定。核心对核心、辅助对辅助，绿色底色是这一项领先的一方（死亡少者领先）。",
-        "辅助不比正补，比经验、参与击杀、死亡、插眼、排眼和游走。打野归入本队少人的那一路，名字旁标「打野」；进路是 10 分钟前在某一路停留 30 秒以上。",
-        "对线结果按这一路双方 10 分钟经济总和比较，领先 10% 以上为优。曲线是差值，高于 0 为天辉一方领先。"),
+      el("p", { class: "draft-meta" }, "绿底是这一项领先的一方；曲线高于 0 为天辉领先。", el("a", { class: "method-link", href: "./methods.html#lanes" }, "说明")),
       el("div", { class: "lane-cards" }, LANES.map(([lane, label]) => laneCard(match, lane, label, mine, detail, context))),
       loose.length ? el("p", { class: "draft-meta" }, "打野（两边各路人数相同，没有归入某一路）：",
         loose.map((row) => [ui.heroIcon(player(row.slot)?.hero), ` ${ui.heroName(player(row.slot)?.hero)} `])) : null,

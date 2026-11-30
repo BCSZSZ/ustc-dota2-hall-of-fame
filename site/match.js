@@ -1,12 +1,12 @@
 // Match page: match.html?id=<match_id>.
 
-import { deathReview } from "./deaths.js?v=8";
-import { laneReview } from "./lanes.js?v=10";
-import { matchMap } from "./map.js?v=8";
+import { deathReview } from "./deaths.js?v=9";
+import { laneReview } from "./lanes.js?v=11";
+import { matchMap } from "./map.js?v=9";
 import {
   LANE_TEXT, comebackTag, el, estimateTag, formatDate, formatDuration, gradeBadge, hero, heroIcon, heroLabel, impText, isMvp, isRadiant,
-  item, itemIcon, loadData, minutes, mvpBadge, playerLink, scoreText, scoreTip, state, teamPanel,
-} from "./stats-core.js?v=23";
+  item, itemIcon, loadData, methodLink, minutes, mvpBadge, playerLink, scoreText, scoreTip, state, teamPanel,
+} from "./stats-core.js?v=24";
 
 const LANES = { top: "上路", mid: "中路", bot: "下路" };
 const RANK_NAMES = { 1: "先锋", 2: "卫士", 3: "中军", 4: "统帅", 5: "传奇", 6: "万古流芳", 7: "超凡入圣", 8: "冠绝一世" };
@@ -202,7 +202,7 @@ function matchDetail(match) {
     el("h3", {}, "对线"),
     lanes,
     el("h3", {}, "装备购买时间"),
-    el("p", { class: "draft-meta" }, "只列合成装备和较贵的单件，显示首次购买的分钟；“终局”表示没有购买记录但终局持有。"),
+    el("p", { class: "draft-meta" }, methodLink("winrate-heroes")),
     buildTimes(match),
     el("h3", {}, "胜率、经济与经验"),
     timeline,

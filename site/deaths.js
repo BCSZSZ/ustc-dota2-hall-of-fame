@@ -2,7 +2,7 @@
 // Rows come from data/deaths.json (OpenDota's death log joined with our replay parse); the map snapshot at the
 // moment of a death is read from data/replay/{id}.json when a row is opened.
 
-import { SIZE, clock, loadImage, px, py } from "./map.js?v=8";
+import { SIZE, clock, loadImage, px, py } from "./map.js?v=9";
 
 const REGIONS = { own_base: "己方基地", own_half: "己方半场", river: "河道", enemy_half: "敌方半场", enemy_base: "敌方基地" };
 const LOST = { tower: "塔", barracks: "兵营", ancient: "基地", roshan: "肉山" };
@@ -227,9 +227,7 @@ export function deathReview(match, ui) {
             .map((label) => el("th", { scope: "col" }, label)))),
           body))),
       caption,
-      el("p", { class: "draft-meta" },
-        "参与：死前 10 秒对阵亡者造成伤害的敌方英雄数。附近：1200 码内存活的英雄。孤立：1200 码内没有存活的队友。",
-        "随后丢失：死后 90 秒内本方被拆的建筑或被敌方击杀的肉山。半场以河道为界，基地为泉水周围约 3600 码。"));
+      el("p", { class: "draft-meta" }, el("a", { class: "method-link", href: "./methods.html#deaths" }, "各列的定义")));
     render();
   });
   return box;

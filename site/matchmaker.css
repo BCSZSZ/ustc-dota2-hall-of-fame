@@ -426,8 +426,8 @@
   line-height: 1.6;
 }
 
-.draft-rules summary {
-  cursor: pointer;
+.draft-rules a {
+  color: var(--gold-100);
 }
 
 .draft-first-pick {
