@@ -12,7 +12,7 @@ import httpx
 from PIL import Image
 
 # Bump when summaries or detail files gain fields; older matches are refetched once.
-SUMMARY_VERSION = 10
+SUMMARY_VERSION = 11
 IMAGE_CDN = "https://cdn.cloudflare.steamstatic.com"
 HERO_IMAGE_SIZE = (128, 72)
 ITEM_IMAGE_SIZE = (66, 48)
@@ -37,6 +37,8 @@ BOOTS = {
     "tranquil_boots", "arcane_boots", "phase_boots", "power_treads", "boots_of_bearing",
     "guardian_greaves", "travel_boots", "travel_boots_2",
 }
+# A death this many seconds or fewer after the previous respawn counts as dying right after respawning.
+QUICK_DEATH_SECONDS = 15
 # Pure components that players still finish their build with.
 STANDALONE_COMPONENTS = {"blink", "ghost"}
 KEPT_OBJECTIVES = {"CHAT_MESSAGE_ROSHAN_KILL", "CHAT_MESSAGE_AEGIS", "building_kill"}
@@ -188,6 +190,29 @@ def _benchmarks(raw: Any) -> dict[str, int] | None:
     return result or None
 
 
+def _death_totals(player: dict[str, Any]) -> dict[str, int | None]:
+    """Seconds spent dead, gold lost on death, and deaths within QUICK_DEATH_SECONDS of the previous respawn
+    (a buyback makes that gap negative), from OpenDota's death log; None while the match is unparsed.
+    The log can repeat a death in the same second (Meepo clones), so each second counts once."""
+    log = player.get("deaths_log")
+    if log is None:
+        return {"dead": None, "gold_lost": None, "quick": None}
+    entries, seen = [], set()
+    for entry in sorted(log, key=lambda item: item.get("time") or 0):
+        if entry.get("time") not in seen:
+            seen.add(entry.get("time"))
+            entries.append(entry)
+    quick = sum(
+        1 for before, after in zip(entries, entries[1:])
+        if (after.get("time") or 0) - (before.get("time") or 0) - (before.get("time_dead") or 0) <= QUICK_DEATH_SECONDS
+    )
+    return {
+        "dead": sum(entry.get("time_dead") or 0 for entry in entries),
+        "gold_lost": sum(entry.get("gold_lost") or 0 for entry in entries),
+        "quick": quick,
+    }
+
+
 def summarise(raw: dict[str, Any], constants: dict[str, Any]) -> dict[str, Any]:
     items = constants.get("items", {})
     key_by_id = {item["id"]: key for key, item in items.items()}
@@ -268,6 +293,7 @@ def summarise(raw: dict[str, Any], constants: dict[str, Any]) -> dict[str, Any]:
                 ) if player.get("damage_taken") else None,
                 "fb": int(bool(player.get("firstblood_claimed"))),
                 "aegis_stolen": stolen_by_slot.get(player.get("player_slot"), 0),
+                **_death_totals(player),
             }
         )
     return {

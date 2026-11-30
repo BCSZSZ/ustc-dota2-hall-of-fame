@@ -1224,6 +1224,21 @@
   background: linear-gradient(180deg, #fff3f1, #f8dcd7);
 }
 
+.title-chip.black {
+  color: #f4ece6;
+  border-color: #1f1a18;
+  background: linear-gradient(180deg, #4a403c, #26201e);
+}
+
+/* "+N": the rest of a game's titles, shown on click. */
+.title-chip.title-more {
+  color: var(--muted);
+  border-color: var(--line);
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+
 .title-chip.mvp {
   color: #fff8e0;
   border-color: #b0700f;

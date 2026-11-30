@@ -233,6 +233,24 @@ def test_summary_keeps_title_inputs() -> None:
     assert (other["multi"], other["streak"], other["taken"], other["fb"], other["aegis_stolen"]) == (0, 0, None, 0, 0)
 
 
+def test_summary_totals_the_death_log() -> None:
+    raw = raw_match(7, parsed=True)
+    raw["players"][0]["deaths_log"] = [
+        {"time": 600, "key": "npc_dota_hero_axe", "gold_lost": 200, "time_dead": 30},
+        {"time": 600, "key": "npc_dota_hero_axe", "gold_lost": 200, "time_dead": 30},  # same second: counted once
+        {"time": 640, "key": "npc_dota_hero_lion", "gold_lost": 300, "time_dead": 80},  # 10 s after respawning
+        {"time": 700, "key": "npc_dota_hero_axe", "gold_lost": 100, "time_dead": 50},  # bought back: gap -20 s
+        {"time": 900, "key": "npc_dota_hero_axe", "gold_lost": 0, "time_dead": 60},  # 150 s later
+    ]
+    raw["players"][1]["deaths_log"] = []
+    players = summarise(raw, build_constants(HEROES, ITEMS))["players"]
+
+    assert (players[0]["dead"], players[0]["gold_lost"], players[0]["quick"]) == (220, 600, 2)
+    assert (players[1]["dead"], players[1]["gold_lost"], players[1]["quick"]) == (0, 0, 0)
+    unparsed = summarise(raw_match(8, parsed=False), build_constants(HEROES, ITEMS))["players"][0]
+    assert (unparsed["dead"], unparsed["gold_lost"], unparsed["quick"]) == (None, None, None)
+
+
 def test_detail_keeps_opendota_death_and_buyback_logs() -> None:
     from match_details import detail
 

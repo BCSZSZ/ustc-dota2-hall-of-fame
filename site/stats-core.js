@@ -165,7 +165,7 @@ function playerRow(match, player) {
       el("span", { class: "pr-items" },
         Array.from({ length: 6 }, (_, slot) => (player.items[slot] ? itemIcon(player.items[slot]) : el("span", { class: "item-img empty" }))),
         el("span", { class: "pr-neutral" }, player.neutral ? itemIcon(player.neutral) : el("span", { class: "item-img empty" }))),
-      el("span", { class: "pr-titles" }, (player.titles || []).map((name) => titleChip(name)))));
+      el("span", { class: "pr-titles" }, titleChips(player))));
 }
 
 function teamPanel(match, radiant) {
@@ -225,7 +225,6 @@ function scoreOfImp(imp) {
   if (!Number.isFinite(imp)) return null;
   return imp < 0 ? 10 + 100 * normalCdf(imp / IMP_SD_BELOW) : 60 + 80 * (normalCdf(imp / IMP_SD_ABOVE) - 0.5);
 }
-const TITLE_LIMIT = 4;
 
 const isSupport = (player) => player.pos === 4 || player.pos === 5;
 const wardsOf = (player) => (Number.isFinite(player.obs) ? player.obs + (player.sen ?? 0) : null);
@@ -284,6 +283,7 @@ function computeScores() {
     match.loserPeak = chances ? 100 - Math.min(...chances) : null;
     assignTitles(match);
   }
+  state.titleOrder = sortTitles(state.matches);
 }
 
 const isMvp = (match, player) => match.mvp === player.slot;
@@ -314,66 +314,159 @@ const teamOf = (match, player) => match.players.filter((other) => isRadiant(othe
 const rankIn = (group, player, value) => 1 + group.filter((other) => value(other) > value(player)).length;
 const damageShare = (match, player) => (player.hd ?? 0) / Math.max(1, teamOf(match, player).reduce((sum, other) => sum + (other.hd ?? 0), 0));
 const killShare = (match, player) => ((player.k ?? 0) + (player.a ?? 0)) / Math.max(1, isRadiant(player) ? match.radiant_score : match.dire_score);
-const kdaOf = (player) => ((player.k ?? 0) + (player.a ?? 0)) / Math.max(1, player.d ?? 0);
 const topOf = (match, player, value, floor = 0) => (value(player) ?? -Infinity) > floor - 1e-9 && Number.isFinite(value(player)) &&
   rankIn(match.players.filter((other) => Number.isFinite(value(other))), player, value) === 1;
+// Score thresholds use the score as displayed, like the grades.
+const shownScore = (player) => (Number.isFinite(player.score) ? Math.round(player.score) : null);
+const scoreRank = (match, player, lowest) => {
+  const scored = teamOf(match, player).filter((other) => Number.isFinite(other.score));
+  return scored.length && Number.isFinite(player.score) &&
+    scored.every((other) => (lowest ? other.score >= player.score : other.score <= player.score));
+};
+const deadText = (seconds) => `${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2, "0")}秒`;
+// Items that do not count as copying a teammate's build: what nearly everyone buys, and components.
+const COMMON_ITEMS = new Set([
+  "aghanims_shard", "blink", "black_king_bar", "ultimate_scepter", "phase_boots", "power_treads", "arcane_boots", "tranquil_boots",
+  "travel_boots", "travel_boots_2", "boots_of_bearing", "guardian_greaves", "consecrated_wraps", "force_staff", "glimmer_cape",
+  "cyclone", "magic_wand", "bottle", "ancient_janggo", "vladmir", "pers", "yasha", "sange", "kaya", "lesser_crit", "dragon_lance",
+  "soul_booster", "echo_sabre", "maelstrom", "ghost", "oblivion_staff",
+]);
+// The teammate whose finished items this player bought most of after them, and those items.
+function copiedBuild(match, player) {
+  let best = { from: null, items: [] };
+  for (const other of teamOf(match, player)) {
+    if (other === player) continue;
+    const items = Object.entries(player.built || {}).filter(([key, time]) => !COMMON_ITEMS.has(key) && Number.isFinite(time) &&
+      Number.isFinite(other.built?.[key]) && other.built[key] < time).map(([key]) => key);
+    if (items.length > best.items.length) best = { from: other, items };
+  }
+  return best;
+}
+const teamTowerDamage = (match, player) => teamOf(match, player).reduce((sum, other) => sum + (other.td ?? 0), 0);
 
-// In priority order. Each title goes to at most one player per match: the most typical
-// qualifier by `pick`, or the next one if that player already holds four titles.
-const TITLES = [
-  { name: "SMVP", tip: "胜方 IMP 最高，且达到 +30（评分约 95）", test: (m, p) => isMvp(m, p) && m.smvp, pick: () => 0 },
-  { name: "MVP", tip: "胜方评分最高的人", test: (m, p) => isMvp(m, p) && !m.smvp, pick: () => 0 },
-  { name: "带队翻盘", tip: "翻盘局里胜方评分最高的人（胜方胜率曾跌到 20% 以下）", test: (m, p) => m.comeback !== null && m.comeback !== undefined &&
-    won(m, p) && Number.isFinite(p.imp) && rankIn(teamOf(m, p).filter((o) => Number.isFinite(o.imp)), p, (o) => o.imp) === 1, pick: (m, p) => p.imp },
-  { name: "暴走", tip: "一波收下 4 个及以上人头", test: (m, p) => p.multi >= 4, pick: (m, p) => p.multi * 100 + p.k },
-  { name: "超神", tip: "最高连杀达到 10", test: (m, p) => p.streak >= 10, pick: (m, p) => p.streak },
-  { name: "钢丝C", tip: "输了的 1 号位，死了 9 次以上", test: (m, p) => !won(m, p) && p.pos === 1 && p.d >= 9, pick: (m, p) => p.d },
-  { name: "刷了送", tip: "输了的 2、3 号位，经济本队前二，却死了 8 次以上", test: (m, p) => !won(m, p) && (p.pos === 2 || p.pos === 3) &&
-    rankIn(teamOf(m, p), p, (o) => o.nw ?? 0) <= 2 && p.d >= 8, pick: (m, p) => p.d },
-  { name: "我的", tip: "我的我的：本队胜率曾到 80% 以上却输了（没有胜率数据时看经济曾领先 4000 以上），本人是本队死得最多的", test: (m, p) => !won(m, p) &&
-    (m.loserPeak !== null && m.loserPeak !== undefined ? m.loserPeak >= 80 : (m.max_lead?.[isRadiant(p) ? "radiant" : "dire"] ?? 0) >= 4000) &&
-    rankIn(teamOf(m, p), p, (o) => o.d ?? 0) === 1, pick: (m, p) => p.d },
-  { name: "打心底里佩服", tip: "赢了的 1 号位，输出不到本队 20%，参与击杀不到 50%", test: (m, p) => won(m, p) && p.pos === 1 &&
-    damageShare(m, p) < 0.2 && killShare(m, p) < 0.5, pick: (m, p) => -damageShare(m, p) },
-  { name: "抢盾", tip: "从对面手里抢走了不朽之守护", test: (m, p) => p.aegis_stolen >= 1, pick: (m, p) => p.aegis_stolen },
-  { name: "拆", tip: "全场建筑伤害第一，且不少于 5000", test: (m, p) => topOf(m, p, (o) => o.td, 5000), pick: (m, p) => p.td },
-  { name: "壕", tip: "全场净值第一", test: (m, p) => topOf(m, p, (o) => o.nw), pick: (m, p) => p.nw },
-  { name: "就是干", tip: "全场英雄伤害第一", test: (m, p) => topOf(m, p, (o) => o.hd), pick: (m, p) => p.hd },
-  { name: "奶", tip: "全场治疗第一，且不少于 3000", test: (m, p) => topOf(m, p, (o) => o.hh, 3000), pick: (m, p) => p.hh },
-  { name: "肉", tip: "全场承受英雄伤害第一", test: (m, p) => topOf(m, p, (o) => o.taken, 1), pick: (m, p) => p.taken },
-  { name: "控", tip: "全场控制时长第一", test: (m, p) => topOf(m, p, (o) => o.stuns, 0.1), pick: (m, p) => p.stuns },
-  { name: "眼", tip: "全场插眼最多", test: (m, p) => topOf(m, p, wardsOf, 1), pick: (m, p) => wardsOf(p) },
-  { name: "稳", tip: "死亡不超过 3 次，且 KDA 至少 5", test: (m, p) => p.d <= 3 && kdaOf(p) >= 5, pick: (m, p) => kdaOf(p) * 100 - p.d },
-  { name: "浪", tip: "击杀至少 7 次，死亡也至少 8 次", test: (m, p) => p.d >= 8 && p.k >= 7, pick: (m, p) => p.d * 100 + p.k },
-  { name: "躺", tip: "赢了，评分 D 级（低于 40）且在本队倒数前二", test: (m, p) => won(m, p) && p.grade === "D" &&
-    rankIn(teamOf(m, p).filter((o) => Number.isFinite(o.imp)), p, (o) => o.imp) >= 4, pick: (m, p) => -p.imp },
-  { name: "僵", tip: "团战参与率不到 50%，输出也不到本队 15%", test: (m, p) => Number.isFinite(p.tf) && p.tf < 0.5 && damageShare(m, p) < 0.15,
-    pick: (m, p) => -(p.tf + damageShare(m, p)) },
-  { name: "一血", tip: "拿下一血", test: (m, p) => p.fb === 1, pick: () => 0 },
+// Tiers in display and grouping order. The MVP and each "best in the match" title go to one player per match;
+// position and other titles go to everyone who qualifies.
+const TITLE_TIERS = [["mvp", "MVP"], ["position", "号位差评"], ["other", "其他"], ["best", "数据最值"]];
+// Each position's roast: that position scored below the threshold (thresholds keep each at roughly 5–8 per 30 matches).
+const POSITION_ROASTS = [
+  { pos: 1, name: "钢丝C", below: 20, tip: "1 号位，评分低于 20（鲷哥的梗）" },
+  { pos: 2, name: "影魔已经不适合这个版本了", below: 21, tip: "2 号位，评分低于 21（解说单车放话“影魔已经不适合这个版本了”，随后被影魔单杀）" },
+  { pos: 3, name: "李斯", below: 24, tip: "3 号位，评分低于 24" },
+  { pos: 4, name: "植物性神经紊乱", below: 22, tip: "4 号位，评分低于 22（Fy 的梗）" },
+  { pos: 5, name: "gsja", below: 25, tip: "5 号位，评分低于 25" },
 ];
+// kind: honor gold, stat blue, roast red (not a bad game, just a funny one), black (a bad game).
+// `value` is the number behind the title, kept per game so the player card can show the record.
+const TITLES = [
+  { name: "SMVP", tier: "mvp", kind: "honor", tip: "胜方 IMP 最高，且达到 +30（评分约 95）" },
+  { name: "MVP", tier: "mvp", kind: "honor", tip: "胜方评分最高的人" },
+  { name: "带队翻盘", tier: "mvp", kind: "honor", tip: "翻盘局（胜方胜率曾跌到 20% 及以下）的 MVP，替代 MVP / SMVP 显示" },
+  { name: "就是干", tier: "best", kind: "stat", tip: "全场英雄伤害第一", test: (m, p) => topOf(m, p, (o) => o.hd), pick: (m, p) => p.hd },
+  { name: "壕", tier: "best", kind: "stat", tip: "全场净值第一", test: (m, p) => topOf(m, p, (o) => o.nw), pick: (m, p) => p.nw },
+  { name: "肉", tier: "best", kind: "stat", tip: "全场承受英雄伤害第一", test: (m, p) => topOf(m, p, (o) => o.taken, 1), pick: (m, p) => p.taken },
+  { name: "捆绑王", tier: "best", kind: "stat", tip: "全场控制时长第一", test: (m, p) => topOf(m, p, (o) => o.stuns, 0.1), pick: (m, p) => p.stuns },
+  { name: "眼", tier: "best", kind: "stat", tip: "全场插眼最多", test: (m, p) => topOf(m, p, wardsOf, 1), pick: (m, p) => wardsOf(p) },
+  { name: "没赢过", tier: "best", kind: "stat", tip: "全场建筑伤害第一，且不少于 5000", test: (m, p) => topOf(m, p, (o) => o.td, 5000), pick: (m, p) => p.td },
+  { name: "人形泉水", tier: "best", kind: "stat", tip: "全场治疗第一，且不少于 3000", test: (m, p) => topOf(m, p, (o) => o.hh, 3000), pick: (m, p) => p.hh },
+  { name: "一血", tier: "best", kind: "stat", tip: "拿下一血", test: (m, p) => p.fb === 1, pick: () => 0 },
+  ...POSITION_ROASTS.map(({ pos, name, below, tip }) => ({ name, tier: "position", kind: "black", tip,
+    test: (m, p) => p.pos === pos && shownScore(p) !== null && shownScore(p) < below, note: (m, p) => `评分 ${shownScore(p)}` })),
+  { name: "剑心犹在", kind: "honor", tip: "输方评分最高的人，评分 ≥ 70（TI14 决赛 Ame 的剑圣空血买活冲向美杜莎）",
+    test: (m, p) => !won(m, p) && shownScore(p) >= 70 && scoreRank(m, p, false), note: (m, p) => `评分 ${shownScore(p)}` },
+  { name: "暴走", kind: "honor", tip: "一波收下 4 个及以上人头", test: (m, p) => p.multi >= 4, value: (m, p) => p.multi, format: (v) => `一波 ${v} 杀` },
+  { name: "超神", kind: "honor", tip: "最高连杀达到 10", test: (m, p) => p.streak >= 10, value: (m, p) => p.streak, format: (v) => `连杀 ${v}` },
+  { name: "抢盾", kind: "honor", tip: "从对面手里抢走了不朽之守护", test: (m, p) => p.aegis_stolen >= 1 },
+  { name: "稳", kind: "honor", tip: "死亡不超过 1 次，且击杀 + 助攻至少 25", test: (m, p) => p.d <= 1 && p.k + p.a >= 25,
+    value: (m, p) => p.k + p.a, format: (v) => `参与 ${v} 杀` },
+  { name: "监斩官", kind: "honor", tip: "击杀 + 助攻至少 30，其中助攻占 80% 以上：人都在场，刀不是自己动的",
+    test: (m, p) => p.k + p.a >= 30 && p.a / (p.k + p.a) >= 0.8, note: (m, p) => `参与 ${p.k + p.a} 杀，亲手只砍了 ${p.k} 个` },
+  { name: "我没K", kind: "roast", tip: "4、5 号位，击杀至少 10", test: (m, p) => p.pos >= 4 && p.k >= 10, value: (m, p) => p.k, format: (v) => `${v} 杀` },
+  { name: "旗木卡卡西", kind: "roast", tip: "和同一个队友撞了至少 3 件大件，而且都是队友先出的（BKB、跳刀、A 杖、魔晶、鞋、常用件和合成材料不算）",
+    test: (m, p) => copiedBuild(m, p).items.length >= 3,
+    note: (m, p) => { const { from, items } = copiedBuild(m, p); return `照抄 ${from.pos ?? "?"} 号位：${items.map((key) => item(key).name).join("、")}`; } },
+  { name: "打心底里佩服", kind: "black", tip: "赢了的 1 号位，输出不到本队 20%，参与击杀不到 50%", test: (m, p) => won(m, p) && p.pos === 1 &&
+    damageShare(m, p) < 0.2 && killShare(m, p) < 0.5 },
+  { name: "刷了送", kind: "black", tip: "输了的 2、3 号位，经济本队前二，却死了 8 次以上", test: (m, p) => !won(m, p) && (p.pos === 2 || p.pos === 3) &&
+    rankIn(teamOf(m, p), p, (o) => o.nw ?? 0) <= 2 && p.d >= 8 },
+  { name: "我的", kind: "black", tip: "我的我的：本队胜率曾到 80% 以上却输了（没有胜率数据时看经济曾领先 4000 以上），本人是本队死得最多的", test: (m, p) => !won(m, p) &&
+    (m.loserPeak !== null && m.loserPeak !== undefined ? m.loserPeak >= 80 : (m.max_lead?.[isRadiant(p) ? "radiant" : "dire"] ?? 0) >= 4000) &&
+    rankIn(teamOf(m, p), p, (o) => o.d ?? 0) === 1 },
+  { name: "浪", kind: "black", tip: "击杀至少 10 次，死亡也至少 10 次", test: (m, p) => p.d >= 10 && p.k >= 10, note: (m, p) => `${p.k} 杀 ${p.d} 死` },
+  { name: "僵", kind: "black", tip: "团战参与率不到 40%，输出也不到本队 12%", test: (m, p) => Number.isFinite(p.tf) && p.tf < 0.4 && damageShare(m, p) < 0.12 },
+  { name: "躺", kind: "black", tip: "赢方评分最低的人，评分低于 35", test: (m, p) => won(m, p) && shownScore(p) < 35 && scoreRank(m, p, true),
+    note: (m, p) => `评分 ${shownScore(p)}` },
+  { name: "常回家看看", kind: "black", tip: "全场死得最多，且至少 15 次", test: (m, p) => p.d >= 15 && topOf(m, p, (o) => o.d),
+    value: (m, p) => p.d, format: (v) => `单局死亡 ${v} 次` },
+  { name: "人形沙包", kind: "black", tip: "0 击杀，死亡至少 7 次", test: (m, p) => p.k === 0 && p.d >= 7, value: (m, p) => p.d, format: (v) => `0 杀 ${v} 死` },
+  { name: "爱护公物", kind: "black", tip: "1–3 号位，自己整局建筑伤害为 0，本队建筑伤害却有 3000 以上",
+    test: (m, p) => p.pos >= 1 && p.pos <= 3 && p.td === 0 && teamTowerDamage(m, p) >= 3000, note: (m, p) => `本队建筑伤害 ${teamTowerDamage(m, p).toLocaleString()}，自己 0` },
+  { name: "惬意蹲坑汉", kind: "black", tip: "阵亡总时长全场最长，且至少 8 分钟", test: (m, p) => p.dead >= 480 && topOf(m, p, (o) => o.dead),
+    value: (m, p) => p.dead, format: (v) => `死亡时间累计 ${deadText(v)}` },
+  { name: "散财童子", kind: "black", tip: "因死亡掉的钱全场最多，且至少 3000", test: (m, p) => p.gold_lost >= 3000 && topOf(m, p, (o) => o.gold_lost),
+    value: (m, p) => p.gold_lost, format: (v) => `死亡掉钱 ${v.toLocaleString()}` },
+  { name: "落地成盒", kind: "black", tip: "复活后 15 秒内（含买活）又死，至少 2 次", test: (m, p) => p.quick >= 2,
+    value: (m, p) => p.quick, format: (v) => `复活后 15 秒内又死 ${v} 次` },
+];
+const TITLE_BY_NAME = new Map(TITLES.map((title) => [title.name, { tier: "other", ...title }]));
+const COLOR_ORDER = { honor: 0, black: 1, roast: 2, stat: 3 };
 
+// Each player's titles, MVP first; the per-game number behind a title goes to titleNotes and titleValues.
 function assignTitles(match) {
-  for (const player of match.players) player.titles = [];
-  for (const title of TITLES) {
-    const candidates = match.players.filter((player) => title.test(match, player))
-      .sort((a, b) => title.pick(match, b) - title.pick(match, a));
-    const winner = candidates.find((player) => player.titles.length < TITLE_LIMIT &&
-      !(title.name === "MVP" && player.titles.includes("SMVP")));
-    if (winner) winner.titles.push(title.name);
+  for (const player of match.players) Object.assign(player, { titles: [], titleNotes: {}, titleValues: {} });
+  const give = (player, title) => {
+    player.titles.push(title.name);
+    const value = title.value?.(match, player);
+    if (Number.isFinite(value)) player.titleValues[title.name] = value;
+    const note = title.note?.(match, player) ?? (Number.isFinite(value) ? title.format(value) : null);
+    if (note) player.titleNotes[title.name] = note;
+  };
+  const mvp = match.players.find((player) => isMvp(match, player));
+  if (mvp) {
+    give(mvp, TITLE_BY_NAME.get(match.comeback !== null && match.comeback !== undefined ? "带队翻盘" : match.smvp ? "SMVP" : "MVP"));
+    if (match.comeback !== null && match.comeback !== undefined) {
+      mvp.titleNotes.带队翻盘 = `胜方胜率曾跌到 ${match.comeback}%${match.smvp ? "，IMP 达到 SMVP 标准" : ""}`;
+    }
+  }
+  for (const title of TITLE_BY_NAME.values()) {
+    if (!title.test) continue;
+    const qualified = match.players.filter((player) => title.test(match, player));
+    if (title.tier === "best") {
+      const winner = qualified.sort((a, b) => title.pick(match, b) - title.pick(match, a))[0];
+      if (winner) give(winner, title);
+    } else {
+      for (const player of qualified) give(player, title);
+    }
   }
 }
 
+// Shown order: MVP, position roasts, other titles (gold, black, red), then "best in the match"; rarer first within each.
+function sortTitles(matches) {
+  const awarded = new Map();
+  for (const name of matches.flatMap((match) => match.players.flatMap((player) => player.titles))) awarded.set(name, (awarded.get(name) || 0) + 1);
+  const tierOf = (name) => TITLE_TIERS.findIndex(([tier]) => tier === TITLE_BY_NAME.get(name).tier);
+  const order = (a, b) => tierOf(a) - tierOf(b) || COLOR_ORDER[TITLE_BY_NAME.get(a).kind] - COLOR_ORDER[TITLE_BY_NAME.get(b).kind] ||
+    awarded.get(a) - awarded.get(b);
+  for (const player of matches.flatMap((match) => match.players)) player.titles.sort(order);
+  return order;
+}
+
 const TITLE_TIPS = Object.fromEntries(TITLES.map(({ name, tip }) => [name, tip]));
-// Gold for honours, blue for "best in the match" stats, red for roasts.
-const TITLE_KIND = {
-  SMVP: "honor", MVP: "honor", 带队翻盘: "honor", 暴走: "honor", 超神: "honor", 抢盾: "honor", 稳: "honor",
-  拆: "stat", 壕: "stat", 就是干: "stat", 奶: "stat", 肉: "stat", 控: "stat", 眼: "stat", 一血: "stat",
-  钢丝C: "roast", 刷了送: "roast", 我的: "roast", 打心底里佩服: "roast", 躺: "roast", 僵: "roast", 浪: "roast",
-};
-const titleChip = (name, count = 0) => el("span", {
-  class: `title-chip ${TITLE_KIND[name] || "stat"}${name.endsWith("MVP") ? " mvp" : ""}`,
-  title: `【${name}】${TITLE_TIPS[name]}`,
+const titleChip = (name, count = 0, note = null) => el("span", {
+  class: `title-chip ${TITLE_BY_NAME.get(name)?.kind || "stat"}${TITLE_BY_NAME.get(name)?.tier === "mvp" ? " mvp" : ""}`,
+  title: `【${name}】${TITLE_TIPS[name]}${note ? `\n${note}` : ""}`,
 }, count ? `${name} ×${count}` : name);
+// One game's titles: the first five, then a "+N" chip that shows the rest when clicked.
+const TITLES_SHOWN = 5;
+function titleChips(player) {
+  const chips = (player.titles || []).map((name) => titleChip(name, 0, player.titleNotes?.[name]));
+  if (chips.length <= TITLES_SHOWN) return chips;
+  const hidden = chips.slice(TITLES_SHOWN);
+  const more = el("button", {
+    type: "button", class: "title-chip title-more", title: `还有：${player.titles.slice(TITLES_SHOWN).join("、")}`,
+    onclick: () => more.replaceWith(...hidden),
+  }, `+${hidden.length}`);
+  return [...chips.slice(0, TITLES_SHOWN), more];
+}
 
 function averageDims(players) {
   return Object.fromEntries(DIMENSIONS.map(({ key }) => [key, meanOf(players.map((player) => player.dims?.[key]))]));
@@ -400,7 +493,9 @@ function radar(values, { size = 132, compare = null } = {}) {
   return figure;
 }
 
-const mvpBadge = (smvp = false) => el("span", { class: "mvp", title: TITLE_TIPS[smvp ? "SMVP" : "MVP"] }, smvp ? "SMVP" : "MVP");
+// The MVP label a match shows: a comeback's MVP is shown as 带队翻盘 instead.
+const mvpName = (match) => (match.comeback !== null && match.comeback !== undefined ? "带队翻盘" : match.smvp ? "SMVP" : "MVP");
+const mvpBadge = (match) => el("span", { class: "mvp", title: TITLE_TIPS[mvpName(match)] }, mvpName(match));
 
 // ---------- 选手 ----------
 
@@ -478,17 +573,16 @@ function dimensionBars(dims, leagueDims) {
 
 // ---------- 选手卡片头部（列表和选手页共用） ----------
 
-const TITLE_GROUPS = [["honor", "荣誉"], ["stat", "数据"], ["roast", "吐槽"]];
-const titleOrder = new Map(TITLES.map(({ name }, index) => [name, index]));
-
-// Every title the player has earned, totalled over the selected matches and grouped by kind.
-function titleStrip(counts, games) {
+// Every title the player has earned, totalled over the selected matches and grouped by tier; a title with a
+// number behind it also shows the player's best game for it.
+function titleStrip(counts, games, best = new Map()) {
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
-  const groups = TITLE_GROUPS.map(([kind, label]) => {
-    const entries = [...counts.entries()].filter(([name]) => (TITLE_KIND[name] || "stat") === kind)
-      .sort((a, b) => b[0].endsWith("MVP") - a[0].endsWith("MVP") || b[1] - a[1] || titleOrder.get(a[0]) - titleOrder.get(b[0]));
-    return entries.length ? el("span", { class: `pc-title-group ${kind}` },
-      el("b", {}, label), entries.map(([name, count]) => titleChip(name, count))) : null;
+  const groups = TITLE_TIERS.map(([tier, label]) => {
+    const entries = [...counts.entries()].filter(([name]) => TITLE_BY_NAME.get(name)?.tier === tier)
+      .sort((a, b) => b[1] - a[1] || state.titleOrder(a[0], b[0]));
+    return entries.length ? el("span", { class: `pc-title-group ${tier}` },
+      el("b", {}, label), entries.map(([name, count]) => titleChip(name, count,
+        best.has(name) ? `最多一局：${TITLE_BY_NAME.get(name).format(best.get(name))}` : null))) : null;
   });
   return el("div", { class: "pc-title-strip" },
     el("span", { class: "pc-title-total" }, el("strong", {}, total), `个称号 · ${games} 场`),
@@ -506,7 +600,11 @@ function playerSummary(accountId, games, leagueDims) {
   const mine = games.map((game) => game.player);
   const scored = mine.filter((player) => Number.isFinite(player.score));
   const titleCounts = new Map();
-  for (const name of mine.flatMap((player) => player.titles || [])) titleCounts.set(name, (titleCounts.get(name) || 0) + 1);
+  const titleBest = new Map();
+  for (const player of mine) {
+    for (const name of player.titles || []) titleCounts.set(name, (titleCounts.get(name) || 0) + 1);
+    for (const [name, value] of Object.entries(player.titleValues || {})) titleBest.set(name, Math.max(titleBest.get(name) ?? -Infinity, value));
+  }
   const mean = meanOf(scored.map((player) => player.score));
   const lanes = laneSummary(games);
   const dims = averageDims(mine);
@@ -526,7 +624,7 @@ function playerSummary(accountId, games, leagueDims) {
     radar(dims, { size: 150, compare: leagueDims }),
     dimensionBars(dims, leagueDims),
     positionChart(games, accountId),
-    titleStrip(titleCounts, mine.length),
+    titleStrip(titleCounts, mine.length, titleBest),
   ];
 }
 
@@ -677,6 +775,6 @@ export {
   state, el, hero, item, playerName, isRadiant, won, minutes, picture, heroIcon, itemIcon, heroLabel, itemLabel,
   matchHref, playerHref, playerLink, formatDate, formatDuration, dateInput, record, rate, smoothed, percent, average,
   kda, sortableTable, section, methodLink, statCard, visibleMatches, playerRow, teamPanel, meanOf, isMvp, scoreText, scoreTip, impText, gradeBadge, comebackTag, estimateTag,
-  gradeOf, titleChip, averageDims, radar, mvpBadge, winText, laneSummary, averageOf, rounded, positionChart,
+  gradeOf, titleChip, titleChips, averageDims, radar, mvpBadge, winText, laneSummary, averageOf, rounded, positionChart,
   dimensionBars, gamesOf, playerSummary, publicHeroPool, loadData, rangeParams, bindRange,
 };

@@ -293,36 +293,64 @@
           <p class="formula-where">辅助（4、5 号位）的插眼和控制用这个公式，参照池 N 是全部联赛比赛里的辅助，不随时间范围变化。其余项用 OpenDota 的同英雄百分位（benchmarks）。</p>
         </div>
         <h3 id="titles-rules">本局称号</h3>
-        <p>按下表顺序依次发放。每个称号每局最多一人：在符合条件的人里按“排序依据”从高到低取第一个还不满四个称号的人，并列时按选手位顺序（天辉 0–4，再夜魇 128–132）。拿了 SMVP 的人不再拿 MVP；带队翻盘和 MVP 是同一个人。“全场第一”可以并列，并列的人都算符合条件。</p>
+        <p>称号分四层。MVP 和数据最值每个称号每局只有一个得主；号位差评和其他称号不互斥，符合条件的人都拿，同一局可以有多人拿到同一个称号。每人拿到的称号数没有上限。</p>
+        <ul>
+          <li>颜色：金色是打得好，蓝色是全场某项第一，红色是打得不差但有梗，黑色是打得差。</li>
+          <li>显示顺序：MVP → 号位差评 → 其他（金、黑、红）→ 数据最值；同一层同一颜色里，全部比赛中发得越少的越靠前。一局最多直接显示 5 个，其余收成“+N”，点开看全部。</li>
+          <li>评分门槛按页面显示的整数判断，和评级一样。悬停称号可以看条件和本局的具体数值；选手卡片在带数值的称号上显示“最多一局”。</li>
+          <li>死亡时长、死亡掉钱、复活后又死都来自 OpenDota 的死亡记录（<code>deaths_log</code>），同一秒重复记录的死亡（例如米波分身）只算一次；录像还没解析的比赛没有这三项，相关称号不发。</li>
+        </ul>
         <div class="methods-table-wrap">
           <table class="methods-table">
-            <thead><tr><th>称号</th><th>条件</th><th>排序依据</th></tr></thead>
+            <thead><tr><th>称号</th><th>条件</th></tr></thead>
             <tbody>
-              <tr><td>SMVP</td><td>胜方 IMP 最高，且 ≥ +30</td><td>—</td></tr>
-              <tr><td>MVP</td><td>胜方 IMP 最高</td><td>—</td></tr>
-              <tr><td>带队翻盘</td><td>翻盘局里胜方 IMP 最高</td><td>—</td></tr>
-              <tr><td>暴走</td><td>一波多杀 ≥ 4</td><td>多杀数 × 100 + 击杀</td></tr>
-              <tr><td>超神</td><td>最高连杀 ≥ 10</td><td>连杀</td></tr>
-              <tr><td>钢丝C</td><td>输、1 号位、死亡 ≥ 9</td><td>死亡</td></tr>
-              <tr><td>刷了送</td><td>输、2 或 3 号位、净值本队前二、死亡 ≥ 8</td><td>死亡</td></tr>
-              <tr><td>我的</td><td>输；本队胜率曾 ≥ 80%（没有胜率曲线时看经济曾领先 ≥ 4000）；本人本队死得最多</td><td>死亡</td></tr>
-              <tr><td>打心底里佩服</td><td>赢、1 号位、英雄伤害 &lt; 本队 20%、参与击杀 &lt; 50%</td><td>伤害占比越低越先</td></tr>
-              <tr><td>抢盾</td><td>从对面手里抢走了不朽之守护</td><td>—</td></tr>
-              <tr><td>拆</td><td>全场建筑伤害第一，且 ≥ 5000</td><td>建筑伤害</td></tr>
-              <tr><td>壕</td><td>全场净值第一</td><td>净值</td></tr>
-              <tr><td>就是干</td><td>全场英雄伤害第一</td><td>英雄伤害</td></tr>
-              <tr><td>奶</td><td>全场治疗第一，且 ≥ 3000</td><td>治疗</td></tr>
-              <tr><td>肉</td><td>全场承受英雄伤害第一</td><td>承伤</td></tr>
-              <tr><td>控</td><td>全场控制时长第一</td><td>控制时长</td></tr>
-              <tr><td>眼</td><td>全场插眼最多</td><td>眼数</td></tr>
-              <tr><td>稳</td><td>死亡 ≤ 3，且 (击杀 + 助攻) ÷ max(1, 死亡) ≥ 5</td><td>KDA × 100 − 死亡</td></tr>
-              <tr><td>浪</td><td>击杀 ≥ 7，死亡 ≥ 8</td><td>死亡 × 100 + 击杀</td></tr>
-              <tr><td>躺</td><td>赢、显示评分 ≤ 39（D 级）、IMP 在本队倒数前二</td><td>IMP 越低越先</td></tr>
-              <tr><td>僵</td><td>团战参与率 &lt; 50%，英雄伤害 &lt; 本队 15%</td><td>两者之和越低越先</td></tr>
-              <tr><td>一血</td><td>拿下一血</td><td>—</td></tr>
+              <tr><th colspan="2">MVP（每局一个）</th></tr>
+              <tr><td>SMVP</td><td>胜方 IMP 最高，且 ≥ +30</td></tr>
+              <tr><td>MVP</td><td>胜方 IMP 最高</td></tr>
+              <tr><td>带队翻盘</td><td>翻盘局（胜方胜率曾跌到 20% 及以下）的 MVP，替代 MVP / SMVP 显示</td></tr>
+              <tr><th colspan="2">数据最值（每个称号每局一人，并列时取排在前面的选手位）</th></tr>
+              <tr><td>就是干</td><td>全场英雄伤害第一</td></tr>
+              <tr><td>壕</td><td>全场净值第一</td></tr>
+              <tr><td>肉</td><td>全场承受英雄伤害第一</td></tr>
+              <tr><td>捆绑王</td><td>全场控制时长第一</td></tr>
+              <tr><td>眼</td><td>全场插眼最多</td></tr>
+              <tr><td>没赢过</td><td>全场建筑伤害第一，且 ≥ 5000</td></tr>
+              <tr><td>人形泉水</td><td>全场治疗第一，且 ≥ 3000</td></tr>
+              <tr><td>一血</td><td>拿下一血</td></tr>
+              <tr><th colspan="2">号位差评（该号位评分低于门槛）</th></tr>
+              <tr><td>钢丝C</td><td>1 号位，评分 &lt; 20</td></tr>
+              <tr><td>影魔已经不适合这个版本了</td><td>2 号位，评分 &lt; 21</td></tr>
+              <tr><td>李斯</td><td>3 号位，评分 &lt; 24</td></tr>
+              <tr><td>植物性神经紊乱</td><td>4 号位，评分 &lt; 22</td></tr>
+              <tr><td>gsja</td><td>5 号位，评分 &lt; 25</td></tr>
+              <tr><th colspan="2">其他</th></tr>
+              <tr><td>剑心犹在</td><td>输方评分最高的人，评分 ≥ 70</td></tr>
+              <tr><td>暴走</td><td>一波多杀 ≥ 4</td></tr>
+              <tr><td>超神</td><td>最高连杀 ≥ 10</td></tr>
+              <tr><td>抢盾</td><td>从对面手里抢走了不朽之守护</td></tr>
+              <tr><td>稳</td><td>死亡 ≤ 1，击杀 + 助攻 ≥ 25</td></tr>
+              <tr><td>监斩官</td><td>击杀 + 助攻 ≥ 30，助攻 ÷ (击杀 + 助攻) ≥ 80%</td></tr>
+              <tr><td>我没K</td><td>4、5 号位，击杀 ≥ 10</td></tr>
+              <tr><td>旗木卡卡西</td><td>同一名队友先出的大件里，本人后来也出了 ≥ 3 件。不算人人都出的东西（Black King Bar、Blink Dagger、Aghanim's Scepter、Aghanim's Shard、各种鞋、Consecrated Wraps、Force Staff、Glimmer Cape、Eul's Scepter of Divinity、Magic Wand、Bottle、Drum of Endurance、Vladmir's Offering）和合成材料（Perseverance、Yasha、Sange、Kaya、Crystalys、Dragon Lance、Soul Booster、Echo Sabre、Maelstrom、Ghost Scepter、Oblivion Staff）</td></tr>
+              <tr><td>打心底里佩服</td><td>赢、1 号位、英雄伤害 &lt; 本队 20%、参与击杀 &lt; 50%</td></tr>
+              <tr><td>刷了送</td><td>输、2 或 3 号位、净值本队前二、死亡 ≥ 8</td></tr>
+              <tr><td>我的</td><td>输；本队胜率曾 ≥ 80%（没有胜率曲线时看经济曾领先 ≥ 4000）；本人本队死得最多</td></tr>
+              <tr><td>浪</td><td>击杀 ≥ 10，死亡 ≥ 10</td></tr>
+              <tr><td>僵</td><td>团战参与率 &lt; 40%，英雄伤害 &lt; 本队 12%</td></tr>
+              <tr><td>躺</td><td>赢方评分最低的人，评分 &lt; 35</td></tr>
+              <tr><td>常回家看看</td><td>全场死亡最多，且 ≥ 15</td></tr>
+              <tr><td>人形沙包</td><td>0 击杀，死亡 ≥ 7</td></tr>
+              <tr><td>爱护公物</td><td>1–3 号位，自己建筑伤害为 0，本队建筑伤害 ≥ 3000</td></tr>
+              <tr><td>惬意蹲坑汉</td><td>阵亡总时长全场最长，且 ≥ 8 分钟</td></tr>
+              <tr><td>散财童子</td><td>因死亡掉的钱全场最多，且 ≥ 3000</td></tr>
+              <tr><td>落地成盒</td><td>复活后 15 秒内又死（买活后再死也算）≥ 2 次</td></tr>
             </tbody>
           </table>
         </div>
+        <ul>
+          <li>门槛按 2026-11-30 的 30 场联赛调过：号位差评每个号位 30 场里约 6–7 次；稳、监斩官、躺、落地成盒等其他称号大多在 3–8 次。</li>
+          <li>建筑伤害为 0 的核心几乎都在输方（30 场里 24 人次中有 23 次），多是整队没推过塔，所以爱护公物要求队友推过塔。</li>
+        </ul>
         <h3 id="titles-records">纪录墙</h3>
         <p>所选时间内的单场最佳：评分、击杀、助攻、GPM、XPM、正补、英雄伤害、建筑伤害、治疗、插眼（假眼 + 真眼）、堆野、控制时长。只计大于 0 的值；同分保留先出现的那场。</p>
       </section>
