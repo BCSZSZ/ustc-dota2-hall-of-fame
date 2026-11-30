@@ -165,19 +165,54 @@ function playerRow(match, player) {
       el("span", { class: "pr-items" },
         Array.from({ length: 6 }, (_, slot) => (player.items[slot] ? itemIcon(player.items[slot]) : el("span", { class: "item-img empty" })))),
       aghanimsMarks(player),
-      // The talent tree goes here once each talent's side (left or right) is known; for now the slot stays empty.
-      el("span", { class: "pr-talents", "aria-hidden": "true" }),
+      talentTree(player),
       el("span", { class: "pr-neutral" }, player.neutral ? itemIcon(player.neutral) : el("span", { class: "item-img empty" })),
       fittedTitles(player)));
 }
 
-// Aghanim's Scepter and Shard marks beside the items, lit when the effect is owned, as in the game's scoreboard.
+// Aghanim's Scepter (top) and Shard (bottom) as in the game's scoreboard: blue when owned, grey otherwise.
 function aghanimsMarks(player) {
   const scepter = Boolean(player.scepter || player.items?.includes("ultimate_scepter"));
-  const mark = (key, owned, label) => el("img", {
-    class: `aghs-mark${owned ? " owned" : ""}`, src: `./img/items/${key}.webp`, alt: label, title: `${label}：${owned ? "有" : "没有"}`, loading: "lazy",
-  });
-  return el("span", { class: "pr-aghs" }, mark("ultimate_scepter", scepter, "阿哈利姆神杖"), mark("aghanims_shard", Boolean(player.shard), "阿哈利姆魔晶"));
+  const shard = Boolean(player.shard);
+  const mark = el("span", { class: "pr-aghs", title: `阿哈利姆神杖：${scepter ? "有" : "没有"}\n阿哈利姆魔晶：${shard ? "有" : "没有"}` });
+  mark.innerHTML = `<svg viewBox="0 0 24 36" width="22" height="33" aria-hidden="true">
+    <g class="${scepter ? "owned" : ""}">
+      <ellipse cx="12" cy="6.5" rx="3.6" ry="4.8"/>
+      <rect x="11" y="10" width="2" height="9" rx="1"/>
+      <path d="M11.4 12.5C8 12.5 5.2 14.4 4.2 18.4 6.4 16.6 8.8 16.4 11 17.6Z"/>
+      <path d="M12.6 12.5C16 12.5 18.8 14.4 19.8 18.4 17.6 16.6 15.2 16.4 13 17.6Z"/>
+      <path d="M7.5 21.5C9.5 19.6 14.5 19.6 16.5 21.5L12 20.6Z"/>
+    </g>
+    <g class="${shard ? "owned" : ""}">
+      <path d="M12 24.5C14.6 27.4 15.4 29.6 15.4 31 15.4 33 13.9 34.5 12 34.5S8.6 33 8.6 31C8.6 29.6 9.4 27.4 12 24.5Z"/>
+      <ellipse cx="5.6" cy="28.4" rx="1.5" ry="2.6" transform="rotate(-40 5.6 28.4)"/>
+      <ellipse cx="18.4" cy="28.4" rx="1.5" ry="2.6" transform="rotate(40 18.4 28.4)"/>
+    </g></svg>`;
+  return mark;
+}
+
+// The talent tree icon: levels 10 to 25 from the bottom, each tier's chosen side lit, the trunk lit up to the highest
+// tier taken. Sides come from the collector (OpenDota lists each tier's right-hand talent first).
+const TALENT_LEVELS = { 1: 10, 2: 15, 3: 20, 4: 25 };
+function talentTree(player) {
+  const picks = (player.talents || []).filter((pick) => pick.side);
+  const lit = (tier, side) => picks.some((pick) => pick.tier === tier && (pick.side === side || pick.both));
+  const y = (tier) => 27 - tier * 4.6;
+  const top = Math.max(0, ...picks.map((pick) => pick.tier));
+  const branches = [1, 2, 3, 4].map((tier) => ["L", "R"].map((side) => {
+    const dx = side === "L" ? -1 : 1;
+    return `<path class="${lit(tier, side) ? "lit" : ""}" d="M16 ${y(tier)}Q${16 + dx * 5} ${y(tier)} ${16 + dx * 8} ${y(tier) - 4}"/>`;
+  }).join("")).join("");
+  const tip = picks.length
+    ? `天赋\n${picks.map((pick) => `${TALENT_LEVELS[pick.tier]} 级${pick.both ? "（两边都点了）" : `（${pick.side === "L" ? "左" : "右"}）`}：${pick.text ?? pick.id}`).join("\n")}`
+    : "天赋：没有数据";
+  const tree = el("span", { class: "pr-talents", title: tip });
+  tree.innerHTML = `<svg viewBox="0 0 32 32" width="36" height="36" aria-hidden="true">
+    <circle cx="16" cy="16" r="15" class="talent-disc"/>
+    <path class="talent-trunk" d="M16 28V${y(4) - 2}"/>
+    ${top ? `<path class="talent-trunk lit" d="M16 28V${y(top)}"/>` : ""}
+    <g class="talent-branches">${branches}</g></svg>`;
+  return tree;
 }
 
 // Titles in a box two lines high: chips that do not fit whole go into a "+N" chip whose tooltip lists them.

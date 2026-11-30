@@ -4,7 +4,7 @@ import {
   average, averageDims, bindRange, comebackTag, el, estimateTag, formatDate, formatDuration, hero, heroIcon, heroLabel, item, itemLabel, kda,
   loadData, matchHref, minutes, percent, playerHref, playerName, playerSummary, rangeParams, rate, record, section, methodLink, smoothed,
   sortableTable, state, statCard, teamPanel, visibleMatches, won,
-} from "./stats-core.js?v=29";
+} from "./stats-core.js?v=30";
 
 function renderMatches(panel, matches) {
   panel.append(section("比赛", [`共 ${matches.length} 场。`, methodLink("rating", "评分与称号说明")]));

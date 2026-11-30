@@ -1128,36 +1128,45 @@
   gap: 2px;
 }
 
-/* Aghanim's Scepter above Shard, dimmed when not owned. */
+/* Aghanim's Scepter above Shard: blue when owned, grey otherwise. */
 .pr-aghs {
   display: flex;
   flex: none;
-  flex-direction: column;
-  gap: 2px;
 }
 
-.aghs-mark {
-  width: 20px;
-  height: 15px;
-  border-radius: 3px;
-  object-fit: cover;
-  filter: grayscale(1);
-  opacity: 0.3;
+.pr-aghs g {
+  fill: #b5aca0;
 }
 
-.aghs-mark.owned {
-  filter: none;
-  opacity: 1;
-  box-shadow: 0 0 0 1px rgba(69, 120, 220, 0.7);
+.pr-aghs g.owned {
+  fill: #2f86e0;
+  filter: drop-shadow(0 0 2px rgba(47, 134, 224, 0.55));
 }
 
-/* Reserved for the talent tree. */
+/* The talent tree: a dark disc, grey branches, the chosen ones in gold. */
 .pr-talents {
+  display: flex;
   flex: none;
-  width: 24px;
-  height: 24px;
-  border: 1px dashed var(--line);
-  border-radius: 50%;
+}
+
+.talent-disc {
+  fill: #3a3430;
+  stroke: #8a7550;
+  stroke-width: 1;
+}
+
+.talent-trunk,
+.talent-branches path {
+  fill: none;
+  stroke: #77706a;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.talent-trunk.lit,
+.talent-branches path.lit {
+  stroke: #f0b85a;
+  stroke-width: 2.4;
 }
 
 .pr-items .item-img {

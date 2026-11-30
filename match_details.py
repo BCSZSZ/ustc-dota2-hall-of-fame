@@ -12,7 +12,7 @@ import httpx
 from PIL import Image
 
 # Bump when summaries or detail files gain fields; older matches are refetched once.
-SUMMARY_VERSION = 11
+SUMMARY_VERSION = 12
 IMAGE_CDN = "https://cdn.cloudflare.steamstatic.com"
 HERO_IMAGE_SIZE = (128, 72)
 ITEM_IMAGE_SIZE = (66, 48)
@@ -164,17 +164,25 @@ def lane_results(players: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
 
 
 def _talent_picks(player: dict[str, Any], talents: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Per tier, the first talent the player took; `both` marks tiers where the other one was taken later too."""
-    tier_by_id = {talent["id"]: talent["tier"] for talent in talents}
+    """Per tier, the first talent the player took; `both` marks tiers where the other one was taken later too.
+    `side` is where the game's talent tree shows it: OpenDota lists each tier's right-hand talent first
+    (checked against the Dota 2 Wiki's talent tables for Axe and Anti-Mage, 2026-11-30)."""
+    by_id: dict[int, dict[str, Any]] = {}
+    seen_tiers: dict[int, int] = {}
+    for talent in talents:
+        index = seen_tiers.get(talent["tier"], 0)
+        seen_tiers[talent["tier"]] = index + 1
+        by_id[talent["id"]] = {"tier": talent["tier"], "side": "R" if index == 0 else "L", "text": talent.get("text")}
     picks: dict[int, dict[str, Any]] = {}
     for ability_id in player.get("ability_upgrades_arr") or []:
-        tier = tier_by_id.get(ability_id)
-        if tier is None:
+        talent = by_id.get(ability_id)
+        if talent is None:
             continue
+        tier = talent["tier"]
         if tier in picks:
             picks[tier]["both"] = picks[tier]["id"] != ability_id or picks[tier]["both"]
         else:
-            picks[tier] = {"tier": tier, "id": ability_id, "both": False}
+            picks[tier] = {"tier": tier, "id": ability_id, "both": False, "side": talent["side"], "text": talent["text"]}
     return [picks[tier] for tier in sorted(picks)]
 
 

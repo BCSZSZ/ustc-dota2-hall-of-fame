@@ -7,7 +7,7 @@ import {
   LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, itemLabel, kda,
   loadData, matchHref, meanOf, playerName, playerSummary, publicHeroPool, rate, record, rounded, scoreText, scoreTip, section, methodLink,
   smoothed, sortableTable, state, statCard, titleChips, visibleMatches,
-} from "./stats-core.js?v=29";
+} from "./stats-core.js?v=30";
 
 const TABS = { league: "联赛", public: "常规比赛" };
 let tab = new URLSearchParams(location.hash.slice(1)).get("tab") === "public" ? "public" : "league";

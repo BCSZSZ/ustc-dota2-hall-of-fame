@@ -197,7 +197,7 @@ def test_summary_keeps_benchmark_percentiles_and_support_stats() -> None:
     assert summarise(raw_match(8, parsed=False), build_constants(HEROES, ITEMS))["players"][0]["bm"] is None
 
 
-def test_talent_picks_record_first_choice_per_tier() -> None:
+def test_talent_picks_record_first_choice_and_side_per_tier() -> None:
     heroes = {"1": {"id": 1, "name": "npc_dota_hero_antimage", "localized_name": "Anti-Mage"}}
     hero_abilities = {"npc_dota_hero_antimage": {"talents": [
         {"name": "special_bonus_a", "level": 1}, {"name": "special_bonus_b", "level": 1},
@@ -212,8 +212,8 @@ def test_talent_picks_record_first_choice_per_tier() -> None:
     raw["players"][0]["ability_upgrades_arr"] = [5, 902, 5, 903, 901]
 
     assert summarise(raw, constants)["players"][0]["talents"] == [
-        {"tier": 1, "id": 902, "both": True},
-        {"tier": 2, "id": 903, "both": False},
+        {"tier": 1, "id": 902, "both": True, "side": "L", "text": "+200 Health"},
+        {"tier": 2, "id": 903, "both": False, "side": "R", "text": "special_bonus_c"},
     ]
 
 
