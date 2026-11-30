@@ -324,12 +324,10 @@ const scoreRank = (match, player, lowest) => {
     scored.every((other) => (lowest ? other.score >= player.score : other.score <= player.score));
 };
 const deadText = (seconds) => `${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2, "0")}秒`;
-// Items that do not count as copying a teammate's build: what nearly everyone buys, and components.
+// Items that do not count as copying a teammate's build, because nearly every core buys them.
 const COMMON_ITEMS = new Set([
-  "aghanims_shard", "blink", "black_king_bar", "ultimate_scepter", "phase_boots", "power_treads", "arcane_boots", "tranquil_boots",
-  "travel_boots", "travel_boots_2", "boots_of_bearing", "guardian_greaves", "consecrated_wraps", "force_staff", "glimmer_cape",
-  "cyclone", "magic_wand", "bottle", "ancient_janggo", "vladmir", "pers", "yasha", "sange", "kaya", "lesser_crit", "dragon_lance",
-  "soul_booster", "echo_sabre", "maelstrom", "ghost", "oblivion_staff",
+  "aghanims_shard", "ultimate_scepter", "blink", "black_king_bar", "phase_boots", "power_treads", "arcane_boots", "tranquil_boots",
+  "travel_boots", "travel_boots_2", "boots_of_bearing", "guardian_greaves",
 ]);
 // The teammate whose finished items this player bought most of after them, and those items.
 function copiedBuild(match, player) {
@@ -381,7 +379,7 @@ const TITLES = [
   { name: "监斩官", kind: "honor", tip: "击杀 + 助攻至少 30，其中助攻占 80% 以上：人都在场，刀不是自己动的",
     test: (m, p) => p.k + p.a >= 30 && p.a / (p.k + p.a) >= 0.8, note: (m, p) => `参与 ${p.k + p.a} 杀，亲手只砍了 ${p.k} 个` },
   { name: "我没K", kind: "roast", tip: "4、5 号位，击杀至少 10", test: (m, p) => p.pos >= 4 && p.k >= 10, value: (m, p) => p.k, format: (v) => `${v} 杀` },
-  { name: "旗木卡卡西", kind: "roast", tip: "和同一个队友撞了至少 3 件大件，而且都是队友先出的（BKB、跳刀、A 杖、魔晶、鞋、常用件和合成材料不算）",
+  { name: "旗木卡卡西", kind: "roast", tip: "和同一个队友撞了至少 3 件大件，而且都是队友先出的（A 杖、魔晶、跳刀、BKB 和鞋不算）",
     test: (m, p) => copiedBuild(m, p).items.length >= 3,
     note: (m, p) => { const { from, items } = copiedBuild(m, p); return `照抄 ${from.pos ?? "?"} 号位：${items.map((key) => item(key).name).join("、")}`; } },
   { name: "打心底里佩服", kind: "black", tip: "赢了的 1 号位，输出不到本队 20%，参与击杀不到 50%", test: (m, p) => won(m, p) && p.pos === 1 &&
