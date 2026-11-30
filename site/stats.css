@@ -972,7 +972,7 @@
 }
 
 .player-row {
-  grid-template-rows: 30px 28px;
+  grid-template-rows: 30px 46px;
   grid-template-areas:
     "hero who kda score nw"
     "hero bottom bottom bottom bottom";
@@ -1002,7 +1002,7 @@
   grid-area: bottom;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1120,10 +1120,44 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Six item slots in two rows of three, as in the game's scoreboard. */
 .pr-items {
-  display: flex;
-  align-items: center;
+  display: grid;
+  flex: none;
+  grid-template-columns: repeat(3, auto);
   gap: 2px;
+}
+
+/* Aghanim's Scepter above Shard, dimmed when not owned. */
+.pr-aghs {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.aghs-mark {
+  width: 20px;
+  height: 15px;
+  border-radius: 3px;
+  object-fit: cover;
+  filter: grayscale(1);
+  opacity: 0.3;
+}
+
+.aghs-mark.owned {
+  filter: none;
+  opacity: 1;
+  box-shadow: 0 0 0 1px rgba(69, 120, 220, 0.7);
+}
+
+/* Reserved for the talent tree. */
+.pr-talents {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 1px dashed var(--line);
+  border-radius: 50%;
 }
 
 .pr-items .item-img {
@@ -1139,7 +1173,7 @@
 }
 
 .pr-neutral {
-  margin-left: 5px;
+  flex: none;
 }
 
 .pr-neutral .item-img {
@@ -1148,12 +1182,15 @@
   border-radius: 50%;
 }
 
+/* Two lines of titles; chips that do not fit whole go into "+N" (see fitTitles). */
 .pr-titles {
+  position: relative;
   display: flex;
   flex: 1;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
+  flex-wrap: wrap;
+  align-content: center;
+  gap: 4px 5px;
+  height: 44px;
   min-width: 0;
   overflow: hidden;
 }
@@ -1224,19 +1261,11 @@
   background: linear-gradient(180deg, #fff3f1, #f8dcd7);
 }
 
-.title-chip.black {
-  color: #f4ece6;
-  border-color: #1f1a18;
-  background: linear-gradient(180deg, #4a403c, #26201e);
-}
-
-/* "+N": the rest of a game's titles, shown on click. */
+/* "+N": the rest of a game's titles, listed in its tooltip. */
 .title-chip.title-more {
   color: var(--muted);
   border-color: var(--line);
   background: transparent;
-  font-family: inherit;
-  cursor: pointer;
 }
 
 .title-chip.mvp {
@@ -1304,6 +1333,10 @@
     flex: 1 1 100%;
   }
 
+  .pr-titles:empty {
+    display: none;
+  }
+
   .pr-hero .hero-img {
     width: 52px;
     height: 29px;
@@ -1316,6 +1349,10 @@
   .pr-items .item-img {
     width: 27px;
     height: 20px;
+  }
+
+  .player-row {
+    grid-template-rows: auto auto;
   }
 
   .player-row .pr-nw {
@@ -1772,13 +1809,11 @@ a.player-card-head {
   background: #fbf7ee;
 }
 
-/* All titles a player earned in the selected range, across the full card width. */
+/* All titles a player earned in the selected range, across the full card width: one row per group. */
 .pc-title-strip {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
   grid-column: 1 / -1;
-  align-items: center;
-  gap: 8px 18px;
+  gap: 8px;
   padding-top: 12px;
   border-top: 1px dashed var(--line);
 }
@@ -1796,17 +1831,28 @@ a.player-card-head {
 }
 
 .pc-title-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 5px;
+  display: grid;
+  grid-template-columns: 3em minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
 }
 
 .pc-title-group > b {
-  margin-right: 2px;
+  padding-top: 3px;
   color: var(--muted);
   font-size: 0.72rem;
   letter-spacing: 0.1em;
+}
+
+.pc-title-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+}
+
+.pc-title-chips .title-chip {
+  justify-content: center;
+  min-width: 7em;
 }
 
 .pc-title-empty {

@@ -163,9 +163,49 @@ function playerRow(match, player) {
       player.nw ? `${(player.nw / 1000).toFixed(1)}k` : "—"),
     el("span", { class: "pr-bottom" },
       el("span", { class: "pr-items" },
-        Array.from({ length: 6 }, (_, slot) => (player.items[slot] ? itemIcon(player.items[slot]) : el("span", { class: "item-img empty" }))),
-        el("span", { class: "pr-neutral" }, player.neutral ? itemIcon(player.neutral) : el("span", { class: "item-img empty" }))),
-      el("span", { class: "pr-titles" }, titleChips(player))));
+        Array.from({ length: 6 }, (_, slot) => (player.items[slot] ? itemIcon(player.items[slot]) : el("span", { class: "item-img empty" })))),
+      aghanimsMarks(player),
+      // The talent tree goes here once each talent's side (left or right) is known; for now the slot stays empty.
+      el("span", { class: "pr-talents", "aria-hidden": "true" }),
+      el("span", { class: "pr-neutral" }, player.neutral ? itemIcon(player.neutral) : el("span", { class: "item-img empty" })),
+      fittedTitles(player)));
+}
+
+// Aghanim's Scepter and Shard marks beside the items, lit when the effect is owned, as in the game's scoreboard.
+function aghanimsMarks(player) {
+  const scepter = Boolean(player.scepter || player.items?.includes("ultimate_scepter"));
+  const mark = (key, owned, label) => el("img", {
+    class: `aghs-mark${owned ? " owned" : ""}`, src: `./img/items/${key}.webp`, alt: label, title: `${label}：${owned ? "有" : "没有"}`, loading: "lazy",
+  });
+  return el("span", { class: "pr-aghs" }, mark("ultimate_scepter", scepter, "阿哈利姆神杖"), mark("aghanims_shard", Boolean(player.shard), "阿哈利姆魔晶"));
+}
+
+// Titles in a box two lines high: chips that do not fit whole go into a "+N" chip whose tooltip lists them.
+function fittedTitles(player) {
+  const box = el("span", { class: "pr-titles" }, (player.titles || []).map((name) => titleChip(name, 0, player.titleNotes?.[name])));
+  if (!player.titles?.length) return box;
+  const more = el("span", { class: "title-chip title-more" });
+  box.append(more);
+  new ResizeObserver(() => fitTitles(box, more, player)).observe(box);
+  return box;
+}
+
+function fitTitles(box, more, player) {
+  const chips = [...box.children].filter((chip) => chip !== more);
+  for (const chip of chips) chip.style.display = "";
+  more.style.display = "none";
+  if (!box.clientWidth) return;
+  const fits = (chip) => chip.offsetTop + chip.offsetHeight <= box.clientHeight + 1 && chip.offsetLeft + chip.offsetWidth <= box.clientWidth + 1;
+  let shown = chips.length;
+  if (chips.every(fits)) return;
+  more.style.display = "";
+  while (shown > 0) {
+    chips[--shown].style.display = "none";
+    const rest = (player.titles || []).slice(shown);
+    more.textContent = `+${rest.length}`;
+    more.title = rest.map((name) => `【${name}】${player.titleNotes?.[name] ?? TITLE_TIPS[name]}`).join("\n");
+    if (fits(more) && chips.slice(0, shown).every(fits)) return;
+  }
 }
 
 function teamPanel(match, radiant) {
@@ -353,7 +393,7 @@ const POSITION_ROASTS = [
   { pos: 4, name: "植物性神经紊乱", below: 22, tip: "4 号位，评分低于 22（Fy 的梗）" },
   { pos: 5, name: "gsja", below: 25, tip: "5 号位，评分低于 25" },
 ];
-// kind: honor gold, stat blue, roast red (not a bad game, just a funny one), black (a bad game).
+// kind: honor gold (a good game), stat blue (best in the match), roast red (a bad or a funny game).
 // `value` is the number behind the title, kept per game so the player card can show the record.
 const TITLES = [
   { name: "SMVP", tier: "mvp", kind: "honor", tip: "胜方 IMP 最高，且达到 +30（评分约 95）" },
@@ -367,7 +407,7 @@ const TITLES = [
   { name: "没赢过", tier: "best", kind: "stat", tip: "全场建筑伤害第一，且不少于 5000", test: (m, p) => topOf(m, p, (o) => o.td, 5000), pick: (m, p) => p.td },
   { name: "人形泉水", tier: "best", kind: "stat", tip: "全场治疗第一，且不少于 3000", test: (m, p) => topOf(m, p, (o) => o.hh, 3000), pick: (m, p) => p.hh },
   { name: "一血", tier: "best", kind: "stat", tip: "拿下一血", test: (m, p) => p.fb === 1, pick: () => 0 },
-  ...POSITION_ROASTS.map(({ pos, name, below, tip }) => ({ name, tier: "position", kind: "black", tip,
+  ...POSITION_ROASTS.map(({ pos, name, below, tip }) => ({ name, tier: "position", kind: "roast", tip,
     test: (m, p) => p.pos === pos && shownScore(p) !== null && shownScore(p) < below, note: (m, p) => `评分 ${shownScore(p)}` })),
   { name: "剑心犹在", kind: "honor", tip: "输方评分最高的人，评分 ≥ 70（TI14 决赛 Ame 的剑圣空血买活冲向美杜莎）",
     test: (m, p) => !won(m, p) && shownScore(p) >= 70 && scoreRank(m, p, false), note: (m, p) => `评分 ${shownScore(p)}` },
@@ -382,31 +422,31 @@ const TITLES = [
   { name: "旗木卡卡西", kind: "roast", tip: "和同一个队友撞了至少 3 件大件，而且都是队友先出的（A 杖、魔晶、跳刀、BKB 和鞋不算）",
     test: (m, p) => copiedBuild(m, p).items.length >= 3,
     note: (m, p) => { const { from, items } = copiedBuild(m, p); return `照抄 ${from.pos ?? "?"} 号位：${items.map((key) => item(key).name).join("、")}`; } },
-  { name: "打心底里佩服", kind: "black", tip: "赢了的 1 号位，输出不到本队 20%，参与击杀不到 50%", test: (m, p) => won(m, p) && p.pos === 1 &&
+  { name: "打心底里佩服", kind: "roast", tip: "赢了的 1 号位，输出不到本队 20%，参与击杀不到 50%", test: (m, p) => won(m, p) && p.pos === 1 &&
     damageShare(m, p) < 0.2 && killShare(m, p) < 0.5 },
-  { name: "刷了送", kind: "black", tip: "输了的 2、3 号位，经济本队前二，却死了 8 次以上", test: (m, p) => !won(m, p) && (p.pos === 2 || p.pos === 3) &&
+  { name: "刷了送", kind: "roast", tip: "输了的 2、3 号位，经济本队前二，却死了 8 次以上", test: (m, p) => !won(m, p) && (p.pos === 2 || p.pos === 3) &&
     rankIn(teamOf(m, p), p, (o) => o.nw ?? 0) <= 2 && p.d >= 8 },
-  { name: "我的", kind: "black", tip: "我的我的：本队胜率曾到 80% 以上却输了（没有胜率数据时看经济曾领先 4000 以上），本人是本队死得最多的", test: (m, p) => !won(m, p) &&
+  { name: "我的", kind: "roast", tip: "我的我的：本队胜率曾到 80% 以上却输了（没有胜率数据时看经济曾领先 4000 以上），本人是本队死得最多的", test: (m, p) => !won(m, p) &&
     (m.loserPeak !== null && m.loserPeak !== undefined ? m.loserPeak >= 80 : (m.max_lead?.[isRadiant(p) ? "radiant" : "dire"] ?? 0) >= 4000) &&
     rankIn(teamOf(m, p), p, (o) => o.d ?? 0) === 1 },
-  { name: "浪", kind: "black", tip: "击杀至少 10 次，死亡也至少 10 次", test: (m, p) => p.d >= 10 && p.k >= 10, note: (m, p) => `${p.k} 杀 ${p.d} 死` },
-  { name: "僵", kind: "black", tip: "团战参与率不到 40%，输出也不到本队 12%", test: (m, p) => Number.isFinite(p.tf) && p.tf < 0.4 && damageShare(m, p) < 0.12 },
-  { name: "躺", kind: "black", tip: "赢方评分最低的人，评分低于 35", test: (m, p) => won(m, p) && shownScore(p) < 35 && scoreRank(m, p, true),
+  { name: "浪", kind: "roast", tip: "击杀至少 10 次，死亡也至少 10 次", test: (m, p) => p.d >= 10 && p.k >= 10, note: (m, p) => `${p.k} 杀 ${p.d} 死` },
+  { name: "僵", kind: "roast", tip: "团战参与率不到 40%，输出也不到本队 12%", test: (m, p) => Number.isFinite(p.tf) && p.tf < 0.4 && damageShare(m, p) < 0.12 },
+  { name: "躺", kind: "roast", tip: "赢方评分最低的人，评分低于 35", test: (m, p) => won(m, p) && shownScore(p) < 35 && scoreRank(m, p, true),
     note: (m, p) => `评分 ${shownScore(p)}` },
-  { name: "常回家看看", kind: "black", tip: "全场死得最多，且至少 15 次", test: (m, p) => p.d >= 15 && topOf(m, p, (o) => o.d),
+  { name: "常回家看看", kind: "roast", tip: "全场死得最多，且至少 15 次", test: (m, p) => p.d >= 15 && topOf(m, p, (o) => o.d),
     value: (m, p) => p.d, format: (v) => `单局死亡 ${v} 次` },
-  { name: "人形沙包", kind: "black", tip: "0 击杀，死亡至少 7 次", test: (m, p) => p.k === 0 && p.d >= 7, value: (m, p) => p.d, format: (v) => `0 杀 ${v} 死` },
-  { name: "爱护公物", kind: "black", tip: "1–3 号位，自己整局建筑伤害为 0，本队建筑伤害却有 3000 以上",
+  { name: "人形沙包", kind: "roast", tip: "0 击杀，死亡至少 7 次", test: (m, p) => p.k === 0 && p.d >= 7, value: (m, p) => p.d, format: (v) => `0 杀 ${v} 死` },
+  { name: "爱护公物", kind: "roast", tip: "1–3 号位，自己整局建筑伤害为 0，本队建筑伤害却有 3000 以上",
     test: (m, p) => p.pos >= 1 && p.pos <= 3 && p.td === 0 && teamTowerDamage(m, p) >= 3000, note: (m, p) => `本队建筑伤害 ${teamTowerDamage(m, p).toLocaleString()}，自己 0` },
-  { name: "惬意蹲坑汉", kind: "black", tip: "阵亡总时长全场最长，且至少 8 分钟", test: (m, p) => p.dead >= 480 && topOf(m, p, (o) => o.dead),
+  { name: "惬意蹲坑汉", kind: "roast", tip: "阵亡总时长全场最长，且至少 8 分钟", test: (m, p) => p.dead >= 480 && topOf(m, p, (o) => o.dead),
     value: (m, p) => p.dead, format: (v) => `死亡时间累计 ${deadText(v)}` },
-  { name: "散财童子", kind: "black", tip: "因死亡掉的钱全场最多，且至少 3000", test: (m, p) => p.gold_lost >= 3000 && topOf(m, p, (o) => o.gold_lost),
+  { name: "散财童子", kind: "roast", tip: "因死亡掉的钱全场最多，且至少 3000", test: (m, p) => p.gold_lost >= 3000 && topOf(m, p, (o) => o.gold_lost),
     value: (m, p) => p.gold_lost, format: (v) => `死亡掉钱 ${v.toLocaleString()}` },
-  { name: "落地成盒", kind: "black", tip: "复活后 15 秒内（含买活）又死，至少 2 次", test: (m, p) => p.quick >= 2,
+  { name: "落地成盒", kind: "roast", tip: "复活后 15 秒内（含买活）又死，至少 2 次", test: (m, p) => p.quick >= 2,
     value: (m, p) => p.quick, format: (v) => `复活后 15 秒内又死 ${v} 次` },
 ];
 const TITLE_BY_NAME = new Map(TITLES.map((title) => [title.name, { tier: "other", ...title }]));
-const COLOR_ORDER = { honor: 0, black: 1, roast: 2, stat: 3 };
+const COLOR_ORDER = { honor: 0, roast: 1, stat: 2 };
 
 // Each player's titles, MVP first; the per-game number behind a title goes to titleNotes and titleValues.
 function assignTitles(match) {
@@ -437,7 +477,7 @@ function assignTitles(match) {
   }
 }
 
-// Shown order: MVP, position roasts, other titles (gold, black, red), then "best in the match"; rarer first within each.
+// Shown order: MVP, position roasts, other titles (gold, then red), then "best in the match"; rarer first within each.
 function sortTitles(matches) {
   const awarded = new Map();
   for (const name of matches.flatMap((match) => match.players.flatMap((player) => player.titles))) awarded.set(name, (awarded.get(name) || 0) + 1);
@@ -453,17 +493,15 @@ const titleChip = (name, count = 0, note = null) => el("span", {
   class: `title-chip ${TITLE_BY_NAME.get(name)?.kind || "stat"}${TITLE_BY_NAME.get(name)?.tier === "mvp" ? " mvp" : ""}`,
   title: `【${name}】${TITLE_TIPS[name]}${note ? `\n${note}` : ""}`,
 }, count ? `${name} ×${count}` : name);
-// One game's titles: the first five, then a "+N" chip that shows the rest when clicked.
+// One game's titles in a table cell: the first five, then a "+N" chip whose tooltip lists the rest.
 const TITLES_SHOWN = 5;
 function titleChips(player) {
-  const chips = (player.titles || []).map((name) => titleChip(name, 0, player.titleNotes?.[name]));
-  if (chips.length <= TITLES_SHOWN) return chips;
-  const hidden = chips.slice(TITLES_SHOWN);
-  const more = el("button", {
-    type: "button", class: "title-chip title-more", title: `还有：${player.titles.slice(TITLES_SHOWN).join("、")}`,
-    onclick: () => more.replaceWith(...hidden),
-  }, `+${hidden.length}`);
-  return [...chips.slice(0, TITLES_SHOWN), more];
+  const names = player.titles || [];
+  const chips = names.slice(0, TITLES_SHOWN).map((name) => titleChip(name, 0, player.titleNotes?.[name]));
+  const rest = names.slice(TITLES_SHOWN);
+  return rest.length ? [...chips, el("span", {
+    class: "title-chip title-more", title: rest.map((name) => `【${name}】${player.titleNotes?.[name] ?? TITLE_TIPS[name]}`).join("\n"),
+  }, `+${rest.length}`)] : chips;
 }
 
 function averageDims(players) {
@@ -571,20 +609,21 @@ function dimensionBars(dims, leagueDims) {
 
 // ---------- 选手卡片头部（列表和选手页共用） ----------
 
-// Every title the player has earned, totalled over the selected matches and grouped by tier; a title with a
+// Every title the player has earned, totalled over the selected matches, one row per group; a title with a
 // number behind it also shows the player's best game for it.
+const STRIP_GROUPS = [["MVP", ["mvp"]], ["数据", ["best"]], ["表现", ["position", "other"]]];
 function titleStrip(counts, games, best = new Map()) {
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
-  const groups = TITLE_TIERS.map(([tier, label]) => {
-    const entries = [...counts.entries()].filter(([name]) => TITLE_BY_NAME.get(name)?.tier === tier)
+  const rows = STRIP_GROUPS.map(([label, tiers]) => {
+    const entries = [...counts.entries()].filter(([name]) => tiers.includes(TITLE_BY_NAME.get(name)?.tier))
       .sort((a, b) => b[1] - a[1] || state.titleOrder(a[0], b[0]));
-    return entries.length ? el("span", { class: `pc-title-group ${tier}` },
-      el("b", {}, label), entries.map(([name, count]) => titleChip(name, count,
-        best.has(name) ? `最多一局：${TITLE_BY_NAME.get(name).format(best.get(name))}` : null))) : null;
+    return entries.length ? el("div", { class: "pc-title-group" },
+      el("b", {}, label), el("span", { class: "pc-title-chips" }, entries.map(([name, count]) => titleChip(name, count,
+        best.has(name) ? `最多一局：${TITLE_BY_NAME.get(name).format(best.get(name))}` : null)))) : null;
   });
   return el("div", { class: "pc-title-strip" },
     el("span", { class: "pc-title-total" }, el("strong", {}, total), `个称号 · ${games} 场`),
-    total ? groups : el("span", { class: "pc-title-empty" }, "还没有称号"));
+    total ? rows : el("span", { class: "pc-title-empty" }, "还没有称号"));
 }
 
 function gamesOf(accountId, matches) {
