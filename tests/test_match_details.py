@@ -94,7 +94,9 @@ def test_unparsed_match_is_rechecked_after_1_2_4_8_8_hours_then_given_up(tmp_pat
 
     state = run(tmp_path, client, START)
     assert json.loads((tmp_path / "names.json").read_text()) == {
-        "heroes": {"1": {"name": "敌法师"}}, "items": {key: {"name": item["dname"]} for key, item in ITEMS.items()},
+        "heroes": {"1": {"name": "敌法师"}},
+        "items": {key: {"name": item["dname"], **({"parts": item["components"]} if "components" in item else {})}
+                  for key, item in ITEMS.items()},
     }
     assert client.requested == ["/matches/7", "POST /request/7"]
     assert state["summary"]["parse"] == "pending"
@@ -231,6 +233,16 @@ def test_summary_keeps_title_inputs() -> None:
     assert summary["max_lead"] == {"radiant": 4200, "dire": 1500}
     assert (player["multi"], player["streak"], player["taken"], player["fb"], player["aegis_stolen"]) == (4, 10, 1000, 1, 1)
     assert (other["multi"], other["streak"], other["taken"], other["fb"], other["aegis_stolen"]) == (0, 0, None, 0, 0)
+
+
+def test_site_names_keep_item_recipes() -> None:
+    from match_details import site_names
+
+    items = {**ITEMS, "hurricane_pike": {"id": 263, "dname": "Hurricane Pike", "cost": 4450, "components": ["ogre_axe", "missing"]}}
+    names = site_names(build_constants(HEROES, items))["items"]
+    assert names["black_king_bar"] == {"name": "Black King Bar", "parts": ["ogre_axe"]}
+    assert names["hurricane_pike"]["parts"] == ["ogre_axe"]
+    assert names["ogre_axe"] == {"name": "Ogre Axe"}
 
 
 def test_summary_totals_the_death_log() -> None:

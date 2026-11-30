@@ -364,18 +364,35 @@ const scoreRank = (match, player, lowest) => {
     scored.every((other) => (lowest ? other.score >= player.score : other.score <= player.score));
 };
 const deadText = (seconds) => `${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2, "0")}秒`;
-// Items that do not count as copying a teammate's build, because nearly every core buys them.
+// Items that do not count as copying a teammate's build, because nearly every core buys them; their upgrades
+// (Guardian Greaves, Sabatons, upgraded Blinks) do not count either.
 const COMMON_ITEMS = new Set([
   "aghanims_shard", "ultimate_scepter", "blink", "black_king_bar", "phase_boots", "power_treads", "arcane_boots", "tranquil_boots",
   "travel_boots", "travel_boots_2", "boots_of_bearing", "guardian_greaves",
 ]);
-// The teammate whose finished items this player bought most of after them, and those items.
+// Every item an item is built from, through all recipe levels (names.json `parts`).
+function partsOf(key, seen = new Set()) {
+  for (const part of state.items[key]?.parts || []) {
+    if (!seen.has(part)) partsOf(part, seen.add(part));
+  }
+  return seen;
+}
+// A player's finished items with purchase times: a component they later built into an upgrade counts as part of
+// that upgrade, so Dragon Lance then Hurricane Pike is one item, Pike. Common items and their upgrades are left out.
+function buildOf(player) {
+  const built = Object.entries(player.built || {}).filter(([, time]) => Number.isFinite(time));
+  const used = new Set(built.flatMap(([key]) => [...partsOf(key)]));
+  return new Map(built.filter(([key]) => !used.has(key) && !COMMON_ITEMS.has(key) &&
+    ![...partsOf(key)].some((part) => COMMON_ITEMS.has(part))));
+}
+// The teammate whose items this player bought most of after them, and those items.
 function copiedBuild(match, player) {
+  const mine = buildOf(player);
   let best = { from: null, items: [] };
   for (const other of teamOf(match, player)) {
     if (other === player) continue;
-    const items = Object.entries(player.built || {}).filter(([key, time]) => !COMMON_ITEMS.has(key) && Number.isFinite(time) &&
-      Number.isFinite(other.built?.[key]) && other.built[key] < time).map(([key]) => key);
+    const theirs = buildOf(other);
+    const items = [...mine].filter(([key, time]) => theirs.get(key) < time).map(([key]) => key);
     if (items.length > best.items.length) best = { from: other, items };
   }
   return best;
@@ -419,7 +436,7 @@ const TITLES = [
   { name: "监斩官", kind: "honor", tip: "击杀 + 助攻至少 30，其中助攻占 80% 以上：人都在场，刀不是自己动的",
     test: (m, p) => p.k + p.a >= 30 && p.a / (p.k + p.a) >= 0.8, note: (m, p) => `参与 ${p.k + p.a} 杀，亲手只砍了 ${p.k} 个` },
   { name: "我没K", kind: "roast", tip: "4、5 号位，击杀至少 10", test: (m, p) => p.pos >= 4 && p.k >= 10, value: (m, p) => p.k, format: (v) => `${v} 杀` },
-  { name: "旗木卡卡西", kind: "roast", tip: "和同一个队友撞了至少 3 件大件，而且都是队友先出的（A 杖、魔晶、跳刀、BKB 和鞋不算）",
+  { name: "旗木卡卡西", kind: "roast", tip: "和同一个队友撞了至少 3 件大件，而且都是队友先出的（A 杖、魔晶、跳刀、BKB、鞋及它们的升级不算；先出下位后合成上位，两件算一件）",
     test: (m, p) => copiedBuild(m, p).items.length >= 3,
     note: (m, p) => { const { from, items } = copiedBuild(m, p); return `照抄 ${from.pos ?? "?"} 号位：${items.map((key) => item(key).name).join("、")}`; } },
   { name: "打心底里佩服", kind: "roast", tip: "赢了的 1 号位，输出不到本队 20%，参与击杀不到 50%", test: (m, p) => won(m, p) && p.pos === 1 &&

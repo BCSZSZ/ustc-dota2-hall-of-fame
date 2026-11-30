@@ -106,6 +106,8 @@ def build_constants(
                 "img": item.get("img") or "",
                 "cost": item.get("cost") or 0,
                 "major": is_major(key, item),
+                # The items it is built from, so the site can treat a component and its upgrade as one item.
+                **({"parts": [part for part in item["components"] if part in items]} if item.get("components") else {}),
             }
             for key, item in items.items()
             if isinstance(item, dict) and isinstance(item.get("id"), int)
@@ -114,9 +116,13 @@ def build_constants(
 
 
 def site_names(constants: dict[str, Any]) -> dict[str, Any]:
-    """The only constants the site reads: hero and item display names (constants.json is ~6x larger)."""
+    """The only constants the site reads: hero and item display names, and each item's recipe parts
+    (constants.json is ~6x larger)."""
     return {
-        group: {key: {"name": entry.get("name") or key} for key, entry in constants.get(group, {}).items()}
+        group: {
+            key: {"name": entry.get("name") or key, **({"parts": entry["parts"]} if entry.get("parts") else {})}
+            for key, entry in constants.get(group, {}).items()
+        }
         for group in ("heroes", "items")
     }
 
@@ -491,7 +497,7 @@ def refresh_match_details(
     constants = _read(constants_path)
     stale = not constants.get("heroes") or "talents" not in constants or not all(
         hero.get("key") for hero in constants["heroes"].values()
-    )
+    ) or not any("parts" in item for item in constants.get("items", {}).values())
     if refresh_constants or stale:
         try:
             constants = build_constants(
