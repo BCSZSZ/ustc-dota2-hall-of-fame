@@ -4,7 +4,7 @@ GitHub Pages 的登记、首页、数据和分队页面共用 AWS 东京区的 H
 
 ## 发布
 
-用 Node 22 生成含 Lambda 源码的 CloudFormation 模板。首次部署保持 `WritesEnabled=false`，导入正式数据并核对后再开放写入。
+用 Node 24 生成含 Lambda 源码的 CloudFormation 模板。首次部署保持 `WritesEnabled=false`，导入正式数据并核对后再开放写入。
 
 ```bash
 mmr_template=$(mktemp)

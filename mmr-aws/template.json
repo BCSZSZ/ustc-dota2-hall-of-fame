@@ -63,7 +63,7 @@
       "Type": "AWS::Lambda::Function",
       "Properties": {
         "FunctionName": { "Fn::Sub": "${AWS::StackName}-api" },
-        "Runtime": "nodejs22.x",
+        "Runtime": "nodejs24.x",
         "Architectures": ["arm64"],
         "Handler": "index.handler",
         "MemorySize": 256,
