@@ -69,7 +69,7 @@ jobs:
           node-version: "22"
 
       - name: Run matchmaking and shared MMR tests
-        run: node --experimental-default-type=module --test tests/*.mjs
+        run: node --test tests/*.mjs
 
       - name: Refresh OpenDota league data
         env:
