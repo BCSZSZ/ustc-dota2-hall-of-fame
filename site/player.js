@@ -2,6 +2,7 @@
 
 import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=8";
 import { positionProfile } from "./matchmaker-model.js?v=12";
+import { peersSection } from "./peers.js?v=1";
 import { laneSection } from "./positions.js?v=7";
 import {
   LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, itemLabel, kda,
@@ -52,6 +53,7 @@ function playerDetail(games, matches) {
       { key: "gold10", label: "10 分钟经济", value: (row) => averageOf(row.games, "gold10") ?? -1, render: (row) => rounded(averageOf(row.games, "gold10")), align: "num" },
       { key: "gpm", label: "GPM", value: (row) => averageOf(row.games, "gpm") ?? -1, render: (row) => rounded(averageOf(row.games, "gpm")), align: "num" },
     ], [...heroes.values()], "games")),
+    peersSection(games),
     leagueMaps(games),
     section("比赛记录", null, el("div", { class: "table-scroll" }, el("table", { class: "data-table" },
       el("thead", {}, el("tr", {}, ["结果", "时间", "英雄", "评分", "称号", "位置", "K/D/A", "10 分钟经济", "对线", ""].map((label) => el("th", { scope: "col" }, label)))),
