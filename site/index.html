@@ -10,15 +10,18 @@
     />
     <title>科大光荣榜 · Dota 2 内战战绩</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=20261130-2" />
+    <link rel="stylesheet" href="./styles.css?v=20261202-1" />
     <link rel="preconnect" href="https://408sq8skz1.execute-api.ap-northeast-1.amazonaws.com" crossorigin />
+    <link rel="modulepreload" href="./stats-core.js?v=31" />
+    <link rel="modulepreload" href="./matchmaker-model.js?v=12" />
+    <link rel="modulepreload" href="./imp-model.js?v=4" />
     <link rel="modulepreload" href="./shared-mmr.js?v=4" />
     <link rel="preload" href="./data/league.json" as="fetch" crossorigin />
     <script>
       // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
       if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("./sw.js");
     </script>
-    <script src="./app.js?v=20261127-1" type="module"></script>
+    <script src="./app.js?v=20261202-1" type="module"></script>
   </head>
   <body>
     <div class="fireworks" aria-hidden="true"></div>
@@ -130,7 +133,7 @@
             <p class="eyebrow">论功行赏</p>
             <h2 id="statsTitle">玩家统计</h2>
           </div>
-          <p class="panel-caption">表中显示真实胜率。<a class="method-link" href="./methods.html#winrate-smoothing">排名方法</a></p>
+          <p class="panel-caption">点表头排序。表中显示真实胜率和场均评分，排序用修正后的值。<a class="method-link" href="./methods.html#winrate-smoothing">胜率排名</a> · <a class="method-link" href="./methods.html#rating-average">平均评分</a></p>
         </div>
         <div class="table-scroll">
           <table class="stats-table">
@@ -139,10 +142,11 @@
                 <th>排名</th>
                 <th>玩家</th>
                 <th>Account ID</th>
-                <th>胜</th>
-                <th>负</th>
-                <th>总场数</th>
-                <th>胜率</th>
+                <th scope="col"><button type="button" class="sort-button" data-sort="wins">胜</button></th>
+                <th scope="col"><button type="button" class="sort-button" data-sort="losses">负</button></th>
+                <th scope="col"><button type="button" class="sort-button" data-sort="total">总场数</button></th>
+                <th scope="col"><button type="button" class="sort-button" data-sort="rate">胜率</button></th>
+                <th scope="col"><button type="button" class="sort-button" data-sort="score">平均评分</button></th>
               </tr>
             </thead>
             <tbody id="statsBody"></tbody>

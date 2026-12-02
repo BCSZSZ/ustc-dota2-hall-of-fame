@@ -41,3 +41,18 @@ test("data preloads match how modules fetch them, so the browser reuses the down
     assert.match(html, /navigator\.serviceWorker\?\.register\("\.\/sw\.js"\)/, page);
   }
 });
+
+test("average scores shrink each mean toward the 基础 MMR prediction with 10 virtual games", async () => {
+  const { averageScores } = await import("../site/stats-core.js?v=31");
+  const mmr = { 1: 6000, 2: 4000 };
+  const games = [{ accountId: 1, score: 80 }, { accountId: 1, score: 60 }, { accountId: 2, score: 40 }, { accountId: 2, score: 60 },
+    { accountId: 3, score: null }];
+  const result = averageScores(games, (id) => mmr[id] ?? null);
+  // League mean 60, game-weighted 基础 MMR 5000, so the priors are 60 ± 0.0038 × 1000.
+  assert.deepEqual([...result.keys()], [1, 2]);
+  assert.equal(result.get(1).mean, 70);
+  assert.ok(Math.abs(result.get(1).prior - 63.8) < 1e-9);
+  assert.ok(Math.abs(result.get(1).adjusted - (140 + 638) / 12) < 1e-9);
+  assert.ok(Math.abs(result.get(2).adjusted - (100 + 562) / 12) < 1e-9);
+  assert.equal(averageScores([], () => null).size, 0);
+});

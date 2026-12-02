@@ -361,6 +361,36 @@ function computeScores() {
   state.titleOrder = sortTitles(state.matches);
 }
 
+// ---------- 平均评分 ----------
+// One game's score has a within-player SD of about 24, so a few games' mean is mostly luck. The home page
+// sorts by the mean shrunk toward what the player's 基础 MMR predicts: k virtual games at
+// prior = league mean + β·(基础 MMR − game-weighted league 基础 MMR). β is the weighted regression slope of
+// players' mean score on 基础 MMR (2026-12-02); k = 10 was chosen by split-half prediction (methods.html#rating-average).
+const SCORE_PRIOR_GAMES = 10;
+const SCORE_PER_MMR = 0.0038;
+
+// appearances: [{ accountId, score }] in the chosen range; baseMmr(accountId) is a number or null.
+// Returns accountId → { games, mean, prior, adjusted } for players with at least one score.
+function averageScores(appearances, baseMmr) {
+  const scored = appearances.filter((entry) => Number.isFinite(entry.score));
+  const result = new Map();
+  if (!scored.length) return result;
+  const leagueMean = meanOf(scored.map((entry) => entry.score));
+  const mmrMean = meanOf(scored.map((entry) => baseMmr(entry.accountId)));
+  for (const { accountId, score } of scored) {
+    const row = result.get(accountId) || { games: 0, total: 0 };
+    row.games += 1;
+    row.total += score;
+    result.set(accountId, row);
+  }
+  for (const [accountId, { games, total }] of result) {
+    const mmr = baseMmr(accountId);
+    const prior = leagueMean + (Number.isFinite(mmr) && Number.isFinite(mmrMean) ? SCORE_PER_MMR * (mmr - mmrMean) : 0);
+    result.set(accountId, { games, mean: total / games, prior, adjusted: (total + SCORE_PRIOR_GAMES * prior) / (games + SCORE_PRIOR_GAMES) });
+  }
+  return result;
+}
+
 const isMvp = (match, player) => match.mvp === player.slot;
 const scoreText = (value) => (Number.isFinite(value) ? String(Math.round(value)) : "—");
 const impText = (value) => (Number.isFinite(value) ? `${value > 0 ? "+" : ""}${Math.round(value)}` : "—");
@@ -863,7 +893,7 @@ export {
   DAY_SECONDS, MIN_RATE_GAMES, DIMENSIONS, LANE_ROLES, LANE_TEXT, IMP_TIP, TITLES,
   state, el, hero, item, playerName, isRadiant, won, minutes, picture, heroIcon, itemIcon, heroLabel, itemLabel,
   matchHref, playerHref, playerLink, formatDate, formatDuration, dateInput, record, rate, smoothed, percent, average,
-  kda, sortableTable, section, methodLink, statCard, visibleMatches, playerRow, teamPanel, meanOf, isMvp, scoreText, scoreTip, impText, gradeBadge, comebackTag, estimateTag,
+  kda, sortableTable, section, methodLink, averageScores, statCard, visibleMatches, playerRow, teamPanel, meanOf, isMvp, scoreText, scoreTip, impText, gradeBadge, comebackTag, estimateTag,
   gradeOf, titleChip, titleChips, averageDims, radar, mvpBadge, winText, laneSummary, averageOf, rounded, positionChart,
   dimensionBars, gamesOf, playerSummary, publicHeroPool, loadData, rangeParams, bindRange,
 };

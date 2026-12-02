@@ -739,6 +739,27 @@ tr:nth-child(3) .rank-badge {
   background: #ffe7a8;
 }
 
+.stats-table .sort-button {
+  padding: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  background: none;
+}
+
+.stats-table .sort-button:focus-visible {
+  outline: 2px solid #ffd56b;
+  outline-offset: 3px;
+}
+
+.score-cell {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
 .matrix-panel {
   padding-inline: clamp(14px, 2.2vw, 26px);
 }

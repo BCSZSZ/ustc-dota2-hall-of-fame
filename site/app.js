@@ -1,4 +1,5 @@
 import { loadPlayerAliases } from "./shared-mmr.js?v=4";
+import { averageScores, loadData, state as scoreState } from "./stats-core.js?v=31";
 
 const JST_OFFSET = "+09:00";
 const DAY_SECONDS = 86_400;
@@ -28,6 +29,7 @@ const elements = {
   matrixEmpty: document.querySelector("#matrixEmpty"),
   matrixScroll: document.querySelector("#matrixScroll"),
   quickButtons: [...document.querySelectorAll(".quick-ranges button")],
+  sortButtons: [...document.querySelectorAll(".stats-table .sort-button")],
 };
 
 const state = {
@@ -36,6 +38,9 @@ const state = {
   maximum: 0,
   from: 0,
   to: 0,
+  // Scores come from the stats pages' data after the table is drawn: "loading", "ready" or "failed".
+  scoreStatus: "loading",
+  sort: readSort(),
 };
 
 const jstFormatter = new Intl.DateTimeFormat("zh-CN", {
@@ -94,6 +99,90 @@ function comparePlayerRanking(left, right) {
     left.name.localeCompare(right.name, "zh-CN") ||
     left.accountId - right.accountId
   );
+}
+
+// Each sortable column's value; the win rate column sorts by the ranking itself. Ties and missing values
+// (no scored games) fall back to the default ranking, missing values always last.
+const SORT_VALUES = {
+  wins: (player) => player.wins,
+  losses: (player) => player.losses,
+  total: (player) => player.total,
+  rate: null,
+  score: (player) => player.score?.adjusted ?? null,
+};
+const SORT_STORE = "ustc-hof-ranking-sort";
+
+function readSort() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SORT_STORE));
+    if (saved && saved.key in SORT_VALUES && (saved.dir === 1 || saved.dir === -1)) return saved;
+  } catch {
+    // Blocked or malformed storage keeps the default order.
+  }
+  return { key: "rate", dir: -1 };
+}
+
+function sortPlayers(players) {
+  const { key, dir } = state.sort;
+  const value = SORT_VALUES[key];
+  return [...players].sort((left, right) => {
+    if (!value) return dir < 0 ? comparePlayerRanking(left, right) : comparePlayerRanking(right, left);
+    const a = value(left);
+    const b = value(right);
+    if (a === null || b === null) return (a === null) - (b === null) || comparePlayerRanking(left, right);
+    return (a - b) * dir || comparePlayerRanking(left, right);
+  });
+}
+
+function updateSortButtons() {
+  for (const button of elements.sortButtons) {
+    const active = button.dataset.sort === state.sort.key;
+    button.dataset.label ??= button.textContent;
+    button.textContent = button.dataset.label + (active ? (state.sort.dir < 0 ? " ▾" : " ▴") : "");
+    const header = button.closest("th");
+    if (active) header.setAttribute("aria-sort", state.sort.dir < 0 ? "descending" : "ascending");
+    else header.removeAttribute("aria-sort");
+  }
+}
+
+function bindSortButtons() {
+  for (const button of elements.sortButtons) {
+    button.addEventListener("click", () => {
+      const key = button.dataset.sort;
+      state.sort = { key, dir: state.sort.key === key ? -state.sort.dir : -1 };
+      try {
+        localStorage.setItem(SORT_STORE, JSON.stringify(state.sort));
+      } catch {
+        // The order then lasts only for this visit.
+      }
+      render();
+    });
+  }
+  updateSortButtons();
+}
+
+// Each player's scores in these matches, shrunk toward their 基础 MMR's prediction (stats-core.js averageScores).
+function scoreAverages(matches) {
+  if (state.scoreStatus !== "ready") return new Map();
+  const scored = new Map(scoreState.matches.map((match) => [match.match_id, match]));
+  const appearances = matches.flatMap((match) => (scored.get(match.match_id)?.players ?? [])
+    .map((player) => ({ accountId: Number(player.account_id), score: player.score })));
+  return averageScores(appearances, (accountId) => scoreState.ladder.get(accountId)?.baseRating ?? null);
+}
+
+function scoreCell(player) {
+  const cell = makeCell("td", "…", "score-cell");
+  if (state.scoreStatus === "loading") {
+    cell.title = "正在读取评分";
+    return cell;
+  }
+  const score = player.score;
+  cell.textContent = score ? String(Math.round(score.mean)) : "—";
+  cell.title = state.scoreStatus === "failed" ? "评分数据读取失败"
+    : !score ? "这段时间没有带评分的比赛"
+      : `场均 ${score.mean.toFixed(1)}（${score.games} 场有评分） · 按基础 MMR 预期 ${score.prior.toFixed(1)} · `
+        + `修正后 ${score.adjusted.toFixed(1)}，排序用修正值`;
+  return cell;
 }
 
 function makeCell(tag, text, className = "") {
@@ -206,7 +295,8 @@ function renderStats(players) {
   elements.statsBody.replaceChildren();
   elements.statsEmpty.hidden = players.length > 0;
 
-  players.forEach((player, index) => {
+  updateSortButtons();
+  sortPlayers(players).forEach((player, index) => {
     const row = document.createElement("tr");
     const rankCell = document.createElement("td");
     const rank = document.createElement("span");
@@ -231,6 +321,7 @@ function renderStats(players) {
     pill.textContent = player.total ? formatPercent(player.wins / player.total) : "—";
     rateCell.append(pill);
     row.append(rateCell);
+    row.append(scoreCell(player));
     elements.statsBody.append(row);
   });
 }
@@ -330,6 +421,8 @@ function render() {
     (match) => match.start_time >= state.from && match.start_time <= state.to,
   );
   const { players, pairs } = calculate(matches, state.data.player_names, state.data.roster_additions);
+  const scores = scoreAverages(matches);
+  for (const player of players) player.score = scores.get(player.accountId) ?? null;
   elements.matchCount.textContent = String(matches.length);
   elements.playerCount.textContent = String(players.length);
   elements.rangeDays.textContent = String(Math.max(1, Math.ceil((state.to - state.from) / DAY_SECONDS)));
@@ -445,6 +538,8 @@ async function load() {
     elements.maximumTime.textContent = formatShortJst(state.maximum);
     bindControls();
     bindMatrixFullscreen();
+    bindSortButtons();
+    loadScores();
     const allButton = elements.quickButtons.find((button) => button.dataset.range === "all");
     setRange(state.minimum, state.maximum, allButton);
   } catch (error) {
@@ -456,6 +551,19 @@ async function load() {
     elements.matrixEmpty.hidden = false;
     elements.matrixScroll.hidden = true;
   }
+}
+
+// Scores need the stats pages' match summaries and IMP, read after the win-loss table is drawn.
+async function loadScores() {
+  scoreState.rerender = render;
+  try {
+    await loadData();
+    state.scoreStatus = "ready";
+  } catch (error) {
+    console.error("Could not read scores", error);
+    state.scoreStatus = "failed";
+  }
+  render();
 }
 
 load();
