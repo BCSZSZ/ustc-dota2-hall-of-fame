@@ -3,6 +3,7 @@
 import { deathReview } from "./deaths.js?v=9";
 import { laneReview } from "./lanes.js?v=11";
 import { matchMap } from "./map.js?v=9";
+import { performanceSection } from "./performance.js?v=1";
 import {
   LANE_TEXT, comebackTag, el, estimateTag, formatDate, formatDuration, gradeBadge, hero, heroIcon, heroLabel, impText, isMvp, isRadiant,
   item, itemIcon, loadData, methodLink, minutes, mvpBadge, playerLink, scoreText, scoreTip, state, teamPanel,
@@ -199,6 +200,8 @@ function matchDetail(match) {
         heroIcon(heroId), el("small", {}, `${team === 0 ? "天辉" : "夜魇"}${isPick ? "选" : "禁"}`)))),
     scoreboard(match, true),
     scoreboard(match, false),
+    el("h3", { id: "performance" }, "本局表现"),
+    performanceSection(match, loadDetail),
     el("h3", {}, "对线"),
     lanes,
     el("h3", {}, "装备购买时间"),

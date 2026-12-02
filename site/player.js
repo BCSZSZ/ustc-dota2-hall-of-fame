@@ -65,7 +65,7 @@ function playerDetail(games, matches) {
         el("td", { class: "num" }, `${game.player.k}/${game.player.d}/${game.player.a}`),
         el("td", { class: "num" }, rounded(game.player.gold10 ?? null)),
         el("td", { class: "num" }, game.player.lane ? el("span", { class: `lane lane-${game.player.lane}` }, LANE_TEXT[game.player.lane]) : "—"),
-        el("td", {}, el("a", { href: matchHref(game.match.match_id) }, "查看比赛")))))))));
+        el("td", {}, el("a", { href: `${matchHref(game.match.match_id)}#p=${game.player.slot}` }, "本局表现")))))))));
 }
 
 // ---------- 常规比赛 ----------

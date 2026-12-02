@@ -2408,3 +2408,203 @@ a.player-card-head {
   font-size: 0.72rem;
   font-weight: 400;
 }
+
+/* ---------- 本局表现 ---------- */
+
+.perf-tabs {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.perf-tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 4px solid #237a3b;
+}
+
+.perf-tab-row.dire {
+  border-left-color: #a3261b;
+}
+
+.perf-tabs button {
+  padding: 3px 8px 3px 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.85rem;
+  background: #fffdf7;
+  cursor: pointer;
+}
+
+.perf-tabs button[aria-selected="true"] {
+  border-color: var(--red-700);
+  box-shadow: inset 0 0 0 1px var(--red-700);
+  background: var(--gold-100);
+}
+
+.perf-panel {
+  display: grid;
+  gap: 18px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fffdf7;
+}
+
+.perf-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.perf-head .draft-meta {
+  margin: 4px 0 0;
+}
+
+.perf-score {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 1.2rem;
+  cursor: help;
+}
+
+.perf-score small {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.perf-titles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.perf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.perf-block h4 {
+  margin: 0 0 8px;
+  color: var(--red-900);
+}
+
+.perf-block + .perf-block {
+  margin-top: 18px;
+}
+
+.perf-bench {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  align-items: center;
+}
+
+.perf-bench h4 {
+  flex-basis: 100%;
+}
+
+.perf-bench .pc-dims {
+  flex: 1 1 260px;
+}
+
+.perf-bench .pc-dim {
+  grid-template-columns: 7.5em 1fr 2em;
+}
+
+.perf-radar {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+}
+
+.perf-charts {
+  display: grid;
+  gap: 8px;
+}
+
+.perf-chart svg {
+  max-width: 420px;
+}
+
+.perf-chart figcaption b {
+  margin-right: 4px;
+  color: var(--ink);
+}
+
+.adv-chart .own {
+  stroke: var(--red-700);
+}
+
+.adv-chart .rival {
+  stroke: #4a6fb5;
+  stroke-dasharray: 5 3;
+}
+
+.key.own::before {
+  background: var(--red-700);
+}
+
+.key.rival::before {
+  background: #4a6fb5;
+}
+
+.perf-table,
+.perf-talents {
+  min-width: 0;
+}
+
+.perf-label {
+  font-weight: 600;
+}
+
+.perf-table .chip {
+  white-space: normal;
+}
+
+.perf-table td.better {
+  color: #1f7a3a;
+  font-weight: 800;
+}
+
+.perf-table td.worse {
+  color: #b3261e;
+  font-weight: 800;
+}
+
+.perf-talents td {
+  width: 45%;
+  font-size: 0.82rem;
+  color: var(--muted);
+  white-space: normal;
+}
+
+.perf-talents td:first-child {
+  text-align: right;
+}
+
+.perf-talents td.perf-level {
+  width: auto;
+  color: var(--red-900);
+  font-weight: 800;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.perf-talents td.chosen {
+  color: var(--red-900);
+  font-weight: 800;
+  background: var(--gold-100);
+}
+
+.perf-block > p {
+  margin: 6px 0;
+}

@@ -127,7 +127,7 @@ function recordWall(matches) {
       }
     }
     if (!best) return null;
-    return el("a", { class: "record-card", href: matchHref(best.match.match_id), title: "查看这场比赛" },
+    return el("a", { class: "record-card", href: `${matchHref(best.match.match_id)}#p=${best.player.slot}`, title: "查看这一局的表现" },
       el("span", { class: "record-label" }, record.label),
       el("strong", {}, record.format ? record.format(best.value) : best.value.toLocaleString()),
       el("span", { class: "record-who" }, heroIcon(best.player.hero), best.player.account_id ? playerName(best.player.account_id) : "匿名"),
