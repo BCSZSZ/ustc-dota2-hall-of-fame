@@ -21,7 +21,7 @@
       // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
       if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("./sw.js");
     </script>
-    <script src="./app.js?v=20261202-1" type="module"></script>
+    <script src="./app.js?v=20261202-2" type="module"></script>
   </head>
   <body>
     <div class="fireworks" aria-hidden="true"></div>
@@ -133,7 +133,7 @@
             <p class="eyebrow">论功行赏</p>
             <h2 id="statsTitle">玩家统计</h2>
           </div>
-          <p class="panel-caption">点表头排序。表中显示真实胜率和场均评分，排序用修正后的值。<a class="method-link" href="./methods.html#winrate-smoothing">胜率排名</a> · <a class="method-link" href="./methods.html#rating-average">平均评分</a></p>
+          <p class="panel-caption">点表头排序。表中显示真实胜率和场均评分，排序用修正后的值；MMR 是基础 MMR 加内战修正。<a class="method-link" href="./methods.html#winrate-smoothing">胜率排名</a> · <a class="method-link" href="./methods.html#rating-average">平均评分</a> · <a class="method-link" href="./methods.html#mmr-elo">MMR</a></p>
         </div>
         <div class="table-scroll">
           <table class="stats-table">
@@ -147,6 +147,7 @@
                 <th scope="col"><button type="button" class="sort-button" data-sort="total">总场数</button></th>
                 <th scope="col"><button type="button" class="sort-button" data-sort="rate">胜率</button></th>
                 <th scope="col"><button type="button" class="sort-button" data-sort="score">平均评分</button></th>
+                <th scope="col"><button type="button" class="sort-button" data-sort="mmr">MMR</button></th>
               </tr>
             </thead>
             <tbody id="statsBody"></tbody>

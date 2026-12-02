@@ -38,8 +38,8 @@ const state = {
   maximum: 0,
   from: 0,
   to: 0,
-  // Scores come from the stats pages' data after the table is drawn: "loading", "ready" or "failed".
-  scoreStatus: "loading",
+  // Scores and MMR come from the stats pages' data after the table is drawn: "loading", "ready" or "failed".
+  statsStatus: "loading",
   sort: readSort(),
 };
 
@@ -102,13 +102,14 @@ function comparePlayerRanking(left, right) {
 }
 
 // Each sortable column's value; the win rate column sorts by the ranking itself. Ties and missing values
-// (no scored games) fall back to the default ranking, missing values always last.
+// (no scored games, no MMR) fall back to the default ranking, missing values always last.
 const SORT_VALUES = {
   wins: (player) => player.wins,
   losses: (player) => player.losses,
   total: (player) => player.total,
   rate: null,
   score: (player) => player.score?.adjusted ?? null,
+  mmr: (player) => player.mmr?.rating ?? null,
 };
 const SORT_STORE = "ustc-hof-ranking-sort";
 
@@ -163,7 +164,7 @@ function bindSortButtons() {
 
 // Each player's scores in these matches, shrunk toward their 基础 MMR's prediction (stats-core.js averageScores).
 function scoreAverages(matches) {
-  if (state.scoreStatus !== "ready") return new Map();
+  if (state.statsStatus !== "ready") return new Map();
   const scored = new Map(scoreState.matches.map((match) => [match.match_id, match]));
   const appearances = matches.flatMap((match) => (scored.get(match.match_id)?.players ?? [])
     .map((player) => ({ accountId: Number(player.account_id), score: player.score })));
@@ -172,16 +173,39 @@ function scoreAverages(matches) {
 
 function scoreCell(player) {
   const cell = makeCell("td", "…", "score-cell");
-  if (state.scoreStatus === "loading") {
+  if (state.statsStatus === "loading") {
     cell.title = "正在读取评分";
     return cell;
   }
   const score = player.score;
   cell.textContent = score ? String(Math.round(score.mean)) : "—";
-  cell.title = state.scoreStatus === "failed" ? "评分数据读取失败"
+  cell.title = state.statsStatus === "failed" ? "评分数据读取失败"
     : !score ? "这段时间没有带评分的比赛"
       : `场均 ${score.mean.toFixed(1)}（${score.games} 场有评分） · 按基础 MMR 预期 ${score.prior.toFixed(1)} · `
         + `修正后 ${score.adjusted.toFixed(1)}，排序用修正值`;
+  return cell;
+}
+
+const MMR_SOURCES = { manual: "手填 MMR", medal: "段位估算" };
+
+// MMR as on the matchmaker: 基础 MMR plus the weighted in-house Elo adjustment over all league games.
+function mmrCell(player) {
+  const cell = makeCell("td", "…", "score-cell");
+  if (state.statsStatus === "loading") {
+    cell.title = "正在读取 MMR";
+    return cell;
+  }
+  const mmr = player.mmr;
+  const known = Number.isFinite(mmr?.rating);
+  cell.textContent = known ? String(Math.round(mmr.rating)) : "—";
+  if (!known) {
+    cell.title = state.statsStatus === "failed" ? "MMR 读取失败" : "没有 MMR";
+    return cell;
+  }
+  const adjustment = Math.round(mmr.rating) - Math.round(mmr.baseRating);
+  cell.title = `基础 MMR ${Math.round(mmr.baseRating)}（${MMR_SOURCES[mmr.ratingSource] ?? "中位数暂估"}）`
+    + ` ${adjustment < 0 ? "−" : "+"} 内战修正 ${Math.abs(adjustment)}（内战 Elo ${Math.round(mmr.inhouseRating)}，`
+    + `${mmr.games} 场，采纳 ${Math.round(mmr.inhouseWeight * 100)}%）；按全部联赛比赛计算，不随时间范围变化`;
   return cell;
 }
 
@@ -322,6 +346,7 @@ function renderStats(players) {
     rateCell.append(pill);
     row.append(rateCell);
     row.append(scoreCell(player));
+    row.append(mmrCell(player));
     elements.statsBody.append(row);
   });
 }
@@ -422,7 +447,10 @@ function render() {
   );
   const { players, pairs } = calculate(matches, state.data.player_names, state.data.roster_additions);
   const scores = scoreAverages(matches);
-  for (const player of players) player.score = scores.get(player.accountId) ?? null;
+  for (const player of players) {
+    player.score = scores.get(player.accountId) ?? null;
+    player.mmr = state.statsStatus === "ready" ? scoreState.ladder.get(player.accountId) ?? null : null;
+  }
   elements.matchCount.textContent = String(matches.length);
   elements.playerCount.textContent = String(players.length);
   elements.rangeDays.textContent = String(Math.max(1, Math.ceil((state.to - state.from) / DAY_SECONDS)));
@@ -558,10 +586,10 @@ async function loadScores() {
   scoreState.rerender = render;
   try {
     await loadData();
-    state.scoreStatus = "ready";
+    state.statsStatus = "ready";
   } catch (error) {
     console.error("Could not read scores", error);
-    state.scoreStatus = "failed";
+    state.statsStatus = "failed";
   }
   render();
 }
