@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -12,10 +13,11 @@ import httpx
 from PIL import Image
 
 # Bump when summaries or detail files gain fields; older matches are refetched once.
-SUMMARY_VERSION = 13
+SUMMARY_VERSION = 14
 IMAGE_CDN = "https://cdn.cloudflare.steamstatic.com"
 HERO_IMAGE_SIZE = (128, 72)
 ITEM_IMAGE_SIZE = (66, 48)
+ABILITY_IMAGE_SIZE = (48, 48)
 # OpenDota benchmark percentiles against public matches on the same hero (0-100).
 BENCHMARKS = {
     "gpm": "gold_per_min", "xpm": "xp_per_min", "lhm": "last_hits_per_min",
@@ -25,6 +27,10 @@ BENCHMARKS = {
 # A lane is won or lost when one side's 10-minute gold in that lane leads by at least 10%.
 LANE_EDGE = 0.1
 HERO_NAMES_ZH = Path(__file__).with_name("hero_names_zh.json")
+# Valve's ability and talent strings from the game files (dotabuff's d2vpkr mirror), for Chinese names.
+LOCALIZATION_URL = "https://raw.githubusercontent.com/dotabuff/d2vpkr/master/dota/resource/localization/{group}_{language}.txt"
+_TOOLTIP = re.compile(r'\s*"DOTA_Tooltip_ability_([^"]+)"\s*"(.*)"\s*$', re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"\{s:([^}]+)\}")
 # Recheck unparsed matches after 1h, 2h, 4h, then every 8h until they are a week old.
 RETRY_HOURS = (1, 2, 4, 8)
 GIVE_UP_AFTER = timedelta(days=7)
@@ -49,10 +55,58 @@ class Client(Protocol):
     def request_parse(self, match_id: int) -> Any: ...
 
 
+def read_localization(text: str) -> dict[str, str]:
+    """Ability tooltip strings by lower-case ability key from a Valve localization file."""
+    return {match.group(1).lower(): match.group(2) for match in map(_TOOLTIP.match, text.lstrip("\ufeff").splitlines()) if match}
+
+
+def load_localization(http: httpx.Client) -> tuple[dict[str, str], dict[str, str]] | None:
+    """English and Simplified Chinese ability and item strings (items keyed item_<key>), or None when a file
+    cannot be read."""
+    try:
+        return tuple({key: text for group in ("abilities", "items")
+                      for key, text in read_localization(http.get(LOCALIZATION_URL.format(group=group, language=language))
+                                                         .raise_for_status().text).items()}
+                     for language in ("english", "schinese"))
+    except httpx.HTTPError as error:
+        print(f"Localization: failed ({error}); ability and talent names stay English")
+        return None
+
+
+def chinese_text(key: str, english: str, localization: tuple[dict[str, str], dict[str, str]] | None) -> str:
+    """Chinese text for an ability or talent. Valve's strings hold {s:name} placeholders; their values are read by
+    matching the English template against OpenDota's filled-in English text. Falls back to the English text."""
+    if not localization:
+        return english
+    template, chinese = localization[0].get(key.lower()), localization[1].get(key.lower())
+    if not template or not chinese:
+        return english
+    parts = _PLACEHOLDER.split(template)
+    if len(parts) == 1:
+        # A plain name (ability, item): no values to carry over.
+        return chinese.strip() or english
+    groups: dict[str, str] = {}
+    pattern = ""
+    for index, part in enumerate(parts):
+        if index % 2 == 0:
+            pattern += re.escape(part)
+        elif part in groups:
+            pattern += f"(?P={groups[part]})"
+        else:
+            groups[part] = f"g{len(groups)}"
+            pattern += f"(?P<{groups[part]}>.+?)"
+    match = re.fullmatch(pattern, english)
+    if not match:
+        return english
+    filled = _PLACEHOLDER.sub(lambda placeholder: match.group(groups[placeholder.group(1)]), chinese)
+    return filled.strip() or english
+
+
 def build_talents(
-    heroes: dict[str, Any], hero_abilities: dict[str, Any], abilities: dict[str, Any], ability_ids: dict[str, Any]
+    heroes: dict[str, Any], hero_abilities: dict[str, Any], abilities: dict[str, Any], ability_ids: dict[str, Any],
+    localization: tuple[dict[str, str], dict[str, str]] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
-    """Each hero's eight talents with tier (1-4 for levels 10/15/20/25), ability ID and English text."""
+    """Each hero's eight talents with tier (1-4 for levels 10/15/20/25), ability ID and text (Chinese if known)."""
     id_by_key = {key: int(ability_id) for ability_id, key in ability_ids.items() if str(ability_id).isdigit()}
     talents: dict[str, list[dict[str, Any]]] = {}
     for hero in heroes.values():
@@ -62,10 +116,23 @@ def build_talents(
         for talent in (hero_abilities.get(hero.get("name"), {}) or {}).get("talents", []):
             key = talent.get("name")
             if key in id_by_key and isinstance(talent.get("level"), int):
-                entries.append({"id": id_by_key[key], "tier": talent["level"], "text": (abilities.get(key) or {}).get("dname") or key})
+                text = chinese_text(key, (abilities.get(key) or {}).get("dname") or key, localization)
+                entries.append({"id": id_by_key[key], "tier": talent["level"], "text": text})
         if entries:
             talents[str(hero["id"])] = entries
     return talents
+
+
+def build_abilities(hero_abilities: dict[str, Any], abilities: dict[str, Any], ability_ids: dict[str, Any],
+                    localization: tuple[dict[str, str], dict[str, str]] | None = None) -> dict[str, dict[str, str]]:
+    """Every hero ability (not talents) by ability ID, with name (Chinese if known) and icon path, for skill builds."""
+    id_by_key = {key: ability_id for ability_id, key in ability_ids.items() if str(ability_id).isdigit()}
+    return {
+        id_by_key[key]: {"name": chinese_text(key, (abilities.get(key) or {}).get("dname") or key, localization),
+                         "img": (abilities.get(key) or {}).get("img") or ""}
+        for hero in hero_abilities.values() if isinstance(hero, dict)
+        for key in hero.get("abilities") or [] if key in id_by_key and key != "generic_hidden"
+    }
 
 
 def build_constants(
@@ -74,6 +141,7 @@ def build_constants(
     hero_abilities: dict[str, Any] | None = None,
     abilities: dict[str, Any] | None = None,
     ability_ids: dict[str, Any] | None = None,
+    localization: tuple[dict[str, str], dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     names_zh = json.loads(HERO_NAMES_ZH.read_text(encoding="utf-8"))
     used_as_component = {part for item in items.values() for part in item.get("components") or []}
@@ -88,7 +156,8 @@ def build_constants(
         return bool(item.get("components")) or key not in used_as_component or key in STANDALONE_COMPONENTS
 
     return {
-        "talents": build_talents(heroes, hero_abilities or {}, abilities or {}, ability_ids or {}),
+        "talents": build_talents(heroes, hero_abilities or {}, abilities or {}, ability_ids or {}, localization),
+        "abilities": build_abilities(hero_abilities or {}, abilities or {}, ability_ids or {}, localization),
         "heroes": {
             str(hero["id"]): {
                 "name": names_zh.get(str(hero["id"])) or hero.get("localized_name") or str(hero["id"]),
@@ -102,7 +171,7 @@ def build_constants(
         "items": {
             key: {
                 "id": item["id"],
-                "name": item.get("dname") or key,
+                "name": chinese_text(f"item_{key}", item.get("dname") or key, localization),
                 "img": item.get("img") or "",
                 "cost": item.get("cost") or 0,
                 "major": is_major(key, item),
@@ -227,6 +296,20 @@ def _death_totals(player: dict[str, Any]) -> dict[str, int | None]:
     }
 
 
+def _firsts(raw: dict[str, Any]) -> dict[str, list[Any] | None]:
+    """The side that drew first blood, destroyed the first tower and killed the first Roshan, and when.
+    A destroyed goodguys (Radiant) tower counts for Dire. None when it did not happen or is not in the parse."""
+    blood = next(("radiant" if player.get("player_slot", 0) < 128 else "dire"
+                  for player in raw.get("players") or [] if player.get("firstblood_claimed")), None)
+    objectives = sorted(raw.get("objectives") or [], key=lambda objective: objective.get("time") or 0)
+    tower = next(([("dire" if "goodguys" in objective["key"] else "radiant"), objective.get("time")]
+                  for objective in objectives
+                  if objective.get("type") == "building_kill" and "tower" in (objective.get("key") or "")), None)
+    roshan = next(([("radiant" if objective.get("team") == 2 else "dire"), objective.get("time")]
+                   for objective in objectives if objective.get("type") == "CHAT_MESSAGE_ROSHAN_KILL"), None)
+    return {"blood": [blood, raw.get("first_blood_time")] if blood else None, "tower": tower, "roshan": roshan}
+
+
 def summarise(raw: dict[str, Any], constants: dict[str, Any]) -> dict[str, Any]:
     items = constants.get("items", {})
     key_by_id = {item["id"]: key for key, item in items.items()}
@@ -299,6 +382,8 @@ def summarise(raw: dict[str, Any], constants: dict[str, Any]) -> dict[str, Any]:
                 "stacks": player.get("camps_stacked"),
                 "stuns": round(player["stuns"], 1) if isinstance(player.get("stuns"), (int, float)) else None,
                 "talents": _talent_picks(player, talents_by_hero.get(str(player.get("hero_id")), [])),
+                # Every skill point in order: ability and talent IDs (OpenDota's ability_upgrades_arr).
+                "skills": [ability for ability in player.get("ability_upgrades_arr") or [] if isinstance(ability, int)],
                 "multi": _largest_key(player.get("multi_kills")),
                 "streak": _largest_key(player.get("kill_streaks")),
                 "taken": sum(
@@ -324,6 +409,7 @@ def summarise(raw: dict[str, Any], constants: dict[str, Any]) -> dict[str, Any]:
             "radiant": max([0, *(raw.get("radiant_gold_adv") or [])]),
             "dire": -min([0, *(raw.get("radiant_gold_adv") or [])]),
         },
+        "firsts": _firsts(raw),
         "picks_bans": [
             [entry.get("order"), int(bool(entry.get("is_pick"))), entry.get("team"), entry.get("hero_id")]
             for entry in sorted(raw.get("picks_bans") or [], key=lambda item: item.get("order", 0))
@@ -495,12 +581,13 @@ def refresh_match_details(
     error_type: type[Exception],
     refresh_constants: bool,
     now: datetime | None = None,
+    localization: tuple[dict[str, str], dict[str, str]] | None = None,
 ) -> dict[str, int]:
     """Write matches.json, matches/{id}.json, constants.json, names.json and pending.json under data_dir."""
     now = now or datetime.now(UTC)
     constants_path = data_dir / "constants.json"
     constants = _read(constants_path)
-    stale = not constants.get("heroes") or "talents" not in constants or not all(
+    stale = not constants.get("heroes") or "talents" not in constants or "abilities" not in constants or not all(
         hero.get("key") for hero in constants["heroes"].values()
     ) or not any("parts" in item for item in constants.get("items", {}).values())
     if refresh_constants or stale:
@@ -511,6 +598,7 @@ def refresh_match_details(
                 client.get_json("/constants/hero_abilities"),
                 client.get_json("/constants/abilities"),
                 client.get_json("/constants/ability_ids"),
+                localization,
             )
             _write(constants_path, constants)
         except error_type:
@@ -572,7 +660,7 @@ def refresh_match_details(
 
 
 def ensure_images(*, image_dir: Path, data_dir: Path, http: httpx.Client) -> int:
-    """Save small WebP copies of every hero image and of each item seen in a summary."""
+    """Save small WebP copies of every hero image and of each item and ability seen in a summary."""
     constants = _read(data_dir / "constants.json")
     heroes = constants.get("heroes", {})
     items = constants.get("items", {})
@@ -584,9 +672,13 @@ def ensure_images(*, image_dir: Path, data_dir: Path, http: httpx.Client) -> int
                     player.get("enchant"), *player.get("built", {})]
         if key in items
     }
+    abilities = constants.get("abilities", {})
+    skills = {str(ability) for match in _read(data_dir / "matches.json").get("matches", [])
+              for player in match.get("players", []) for ability in player.get("skills", []) if str(ability) in abilities}
     wanted = [
         *((image_dir / "heroes" / f"{hero_id}.webp", hero.get("img"), HERO_IMAGE_SIZE) for hero_id, hero in heroes.items()),
         *((image_dir / "items" / f"{key}.webp", items[key].get("img"), ITEM_IMAGE_SIZE) for key in sorted(used)),
+        *((image_dir / "abilities" / f"{ability}.webp", abilities[ability].get("img"), ABILITY_IMAGE_SIZE) for ability in sorted(skills)),
     ]
     saved = 0
     for path, source, size in wanted:

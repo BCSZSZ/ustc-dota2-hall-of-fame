@@ -6,7 +6,46 @@ import {
   sortableTable, state, statCard, teamPanel, visibleMatches, won,
 } from "./stats-core.js?v=31";
 
+// League-wide numbers for the chosen range: side win rate, game length, and how often the side that got first
+// blood, the first tower and the first Roshan won (match_details.py _firsts).
+const DURATION_BINS = [25, 30, 35, 40, 45, Infinity];
+// Without the event: no Roshan kill in the game, or (any of them) a replay OpenDota has not parsed yet.
+const FIRSTS = [["blood", "一血", "无记录"], ["tower", "一塔", "无记录"], ["roshan", "首个肉山", "没人杀肉山或未解析"]];
+
+function leagueOverview(matches) {
+  if (!matches.length) return null;
+  const radiantWins = matches.filter((match) => match.radiant_win).length;
+  const lengths = matches.map((match) => match.duration / 60).sort((a, b) => a - b);
+  const median = (values) => (values.length % 2 ? values[(values.length - 1) / 2] : (values[values.length / 2 - 1] + values[values.length / 2]) / 2);
+  const firstCard = ([key, label, missing]) => {
+    const known = matches.filter((match) => match.firsts?.[key]);
+    const wins = known.filter((match) => (match.firsts[key][0] === "radiant") === match.radiant_win).length;
+    const times = known.map((match) => match.firsts[key][1]).filter(Number.isFinite).sort((a, b) => a - b);
+    return statCard(`拿${label}的一方胜率`, rate(wins, known.length),
+      known.length ? `${record(wins, known.length)}${times.length ? ` · 中位 ${minutes(median(times))}` : ""}${known.length < matches.length ? ` · ${matches.length - known.length} 场${missing}` : ""}` : "暂无记录");
+  };
+  const bins = DURATION_BINS.map((edge, index) => {
+    const low = index ? DURATION_BINS[index - 1] : 0;
+    const games = matches.filter((match) => match.duration / 60 >= low && match.duration / 60 < edge);
+    return { label: index === 0 ? `${edge} 分钟以内` : edge === Infinity ? `${low} 分钟以上` : `${low}–${edge} 分钟`, games, radiant: games.filter((match) => match.radiant_win).length };
+  });
+  const most = Math.max(...bins.map((bin) => bin.games.length));
+  return section("联赛概况", ["所选时间内全部比赛；样本小，胜率不足 5 场不显示。", methodLink("league-overview")],
+    el("div", { class: "stat-cards" },
+      statCard("天辉胜率", rate(radiantWins, matches.length), `${record(radiantWins, matches.length)}（天辉）`),
+      statCard("比赛时长", `中位 ${minutes(median(lengths) * 60)}`, `平均 ${minutes(average(lengths) * 60)} · 最短 ${minutes(lengths[0] * 60)} · 最长 ${minutes(lengths.at(-1) * 60)}`),
+      ...FIRSTS.map(firstCard)),
+    el("table", { class: "data-table duration-table" },
+      el("thead", {}, el("tr", {}, ["时长", "场次", "", "天辉胜"].map((text) => el("th", { scope: "col" }, text)))),
+      el("tbody", {}, bins.map((bin) => el("tr", {},
+        el("td", {}, bin.label), el("td", { class: "num" }, String(bin.games.length)),
+        el("td", { class: "bar-cell" }, el("span", { class: "duration-bar", style: `width: ${most ? (bin.games.length / most) * 100 : 0}%` })),
+        el("td", { class: "num" }, bin.games.length ? `${bin.radiant}/${bin.games.length}` : "—"))))));
+}
+
 function renderMatches(panel, matches) {
+  const overview = leagueOverview(matches);
+  if (overview) panel.append(overview);
   panel.append(section("比赛", [`共 ${matches.length} 场。`, methodLink("rating", "评分与称号说明")]));
   for (const match of [...matches].reverse()) {
     panel.append(el("article", { class: "match-card", id: `match-${match.match_id}` },

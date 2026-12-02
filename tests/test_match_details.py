@@ -166,7 +166,10 @@ def test_ensure_images_saves_small_webp_once(tmp_path: Path) -> None:
     data = tmp_path / "data"
     data.mkdir()
     (data / "constants.json").write_text(json.dumps(build_constants(HEROES, {**ITEMS, "blink": {**ITEMS["blink"], "img": "/blink.png"}})))
-    (data / "matches.json").write_text(json.dumps({"matches": [{"players": [{"items": ["blink"], "built": {}}]}]}))
+    constants = json.loads((data / "constants.json").read_text())
+    constants["abilities"] = {"5": {"name": "Mana Break", "img": "/mana_break.png"}}
+    (data / "constants.json").write_text(json.dumps(constants))
+    (data / "matches.json").write_text(json.dumps({"matches": [{"players": [{"items": ["blink"], "built": {}, "skills": [5, 901]}]}]}))
     png = io.BytesIO()
     Image.new("RGBA", (256, 144), "red").save(png, "PNG")
     requested: list[str] = []
@@ -176,10 +179,11 @@ def test_ensure_images_saves_small_webp_once(tmp_path: Path) -> None:
         return httpx.Response(200, content=png.getvalue())
 
     with httpx.Client(transport=httpx.MockTransport(cdn)) as http:
-        assert ensure_images(image_dir=tmp_path / "img", data_dir=data, http=http) == 2
+        assert ensure_images(image_dir=tmp_path / "img", data_dir=data, http=http) == 3
         assert ensure_images(image_dir=tmp_path / "img", data_dir=data, http=http) == 0
 
-    assert sorted(requested) == ["/am.png", "/blink.png"]
+    assert sorted(requested) == ["/am.png", "/blink.png", "/mana_break.png"]
+    assert Image.open(tmp_path / "img" / "abilities" / "5.webp").size == (48, 27)
     assert Image.open(tmp_path / "img" / "heroes" / "1.webp").size == (128, 72)
 
 
@@ -199,14 +203,15 @@ def test_summary_keeps_benchmark_percentiles_and_support_stats() -> None:
 
 def test_talent_picks_record_first_choice_and_side_per_tier() -> None:
     heroes = {"1": {"id": 1, "name": "npc_dota_hero_antimage", "localized_name": "Anti-Mage"}}
-    hero_abilities = {"npc_dota_hero_antimage": {"talents": [
+    hero_abilities = {"npc_dota_hero_antimage": {"abilities": ["blink", "generic_hidden"], "talents": [
         {"name": "special_bonus_a", "level": 1}, {"name": "special_bonus_b", "level": 1},
         {"name": "special_bonus_c", "level": 2}, {"name": "special_bonus_d", "level": 2},
     ]}}
-    abilities = {"special_bonus_a": {"dname": "+10 Agility"}, "special_bonus_b": {"dname": "+200 Health"}}
+    abilities = {"special_bonus_a": {"dname": "+10 Agility"}, "special_bonus_b": {"dname": "+200 Health"}, "blink": {"dname": "Blink", "img": "/blink.png"}}
     ability_ids = {"901": "special_bonus_a", "902": "special_bonus_b", "903": "special_bonus_c", "904": "special_bonus_d", "5": "blink"}
     constants = build_constants(heroes, ITEMS, hero_abilities, abilities, ability_ids)
     assert constants["talents"]["1"][0] == {"id": 901, "tier": 1, "text": "+10 Agility"}
+    assert constants["abilities"] == {"5": {"name": "Blink", "img": "/blink.png"}}
 
     raw = raw_match(7, parsed=True)
     raw["players"][0]["ability_upgrades_arr"] = [5, 902, 5, 903, 901]
@@ -215,6 +220,7 @@ def test_talent_picks_record_first_choice_and_side_per_tier() -> None:
         {"tier": 1, "id": 902, "both": True, "side": "L", "text": "+200 Health"},
         {"tier": 2, "id": 903, "both": False, "side": "R", "text": "special_bonus_c"},
     ]
+    assert summarise(raw, constants)["players"][0]["skills"] == [5, 902, 5, 903, 901]
 
 
 def test_summary_keeps_title_inputs() -> None:
@@ -296,3 +302,35 @@ def test_laning_counts_runes_and_stacks_before_ten_minutes_and_first_purchases()
     result = laning(raw, build_constants(HEROES, ITEMS))["0"]
     assert result == {"runes": {"power": 1, "bounty": 1, "water": 1, "wisdom": 0}, "stacks": 2, "boots": 260,
                       "first_item": [600, "blink"]}
+
+
+def test_summary_records_first_blood_tower_and_roshan() -> None:
+    raw = raw_match(7, parsed=True)
+    raw["first_blood_time"] = 95
+    raw["players"][1]["firstblood_claimed"] = 1
+    raw["objectives"] = [{"type": "CHAT_MESSAGE_ROSHAN_KILL", "team": 3, "time": 1300},
+                         {"type": "building_kill", "key": "npc_dota_badguys_tower1_top", "time": 700},
+                         {"type": "building_kill", "key": "npc_dota_goodguys_tower1_mid", "time": 610}]
+    firsts = summarise(raw, build_constants(HEROES, ITEMS))["firsts"]
+    side = "radiant" if raw["players"][1]["player_slot"] < 128 else "dire"
+    assert firsts == {"blood": [side, 95], "tower": ["dire", 610], "roshan": ["dire", 1300]}
+    raw["objectives"] = []
+    assert summarise(raw, build_constants(HEROES, ITEMS))["firsts"]["roshan"] is None
+
+
+def test_talent_and_ability_names_use_valve_chinese_strings() -> None:
+    from match_details import chinese_text, read_localization
+
+    english = read_localization('\t\t"DOTA_Tooltip_ability_special_bonus_unique_x""-{s:bonus_AbilityCooldown}s Vacuum Cooldown"\n'
+                                '\t\t"DOTA_Tooltip_Ability_blink"   "Blink"\n')
+    chinese = read_localization('\ufeff\t\t"DOTA_Tooltip_ability_special_bonus_unique_x""-{s:bonus_AbilityCooldown}秒 真空冷却"\n'
+                                '\t\t"DOTA_Tooltip_ability_blink"   "闪烁"\n')
+    localization = (english, chinese)
+    assert chinese_text("special_bonus_unique_x", "-4s Vacuum Cooldown", localization) == "-4秒 真空冷却"
+    assert chinese_text("blink", "Blink", localization) == "闪烁"
+    # OpenDota's text no longer matches Valve's template, or the key is unknown: keep the English text.
+    assert chinese_text("special_bonus_unique_x", "+4 Vacuum Radius", localization) == "+4 Vacuum Radius"
+    assert chinese_text("missing", "Missing", localization) == "Missing"
+    assert chinese_text("blink", "Blink", None) == "Blink"
+    # Plain names need no template match.
+    assert chinese_text("blink", "Blink (renamed)", localization) == "闪烁"

@@ -15,8 +15,9 @@ from xml.etree import ElementTree
 import httpx
 from dotenv import load_dotenv
 
-from match_details import _read, ensure_images, refresh_match_details
+from match_details import _read, ensure_images, load_localization, refresh_match_details
 from replays import REPLAY_DIR, archive_all, gh_uploader, plan_downloads, read_manifest, record_archives
+from hero_builds import refresh_hero_builds
 from hero_meta import refresh_hero_meta
 from position_stats import refresh_position_stats
 from stratz import StratzError, compare_matches, compare_positions, refresh_stratz, stratz_client, stratz_ranks
@@ -582,6 +583,7 @@ def main(argv: list[str] | None = None) -> int:
                 client=client,
                 error_type=LeagueCollectionError,
                 refresh_constants=not args.incremental,
+                localization=None if args.incremental else load_localization(stack.enter_context(httpx.Client(timeout=60.0))),
             )
             replays = record_archives(
                 data_dir=data_dir, jobs=replay_jobs, results=archives.result(), match_ids=match_ids, now=now
@@ -596,6 +598,9 @@ def main(argv: list[str] | None = None) -> int:
             meta = refresh_hero_meta(data_dir=data_dir, stratz=stratz_http, opendota=client, now=now,
                                      error_type=LeagueCollectionError)
             print(f"Hero meta: STRATZ {'updated' if meta['stratz'] else 'kept'}, OpenDota {'updated' if meta['opendota'] else 'kept'}")
+            builds = refresh_hero_builds(data_dir=data_dir, stratz=stratz_http, opendota=client, now=now,
+                                         error_type=LeagueCollectionError)
+            print(f"Hero builds: STRATZ {'updated' if builds['stratz'] else 'kept'}, OpenDota {'updated' if builds['opendota'] else 'kept'}")
             if stratz_http is not None:
                 try:
                     ranks = stratz_ranks(stratz_http, _known_account_ids(payload["matches"]))

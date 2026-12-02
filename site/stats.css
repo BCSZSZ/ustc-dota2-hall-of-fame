@@ -2417,9 +2417,10 @@ a.player-card-head {
   margin-bottom: 14px;
 }
 
+/* Five equal tabs per side, so different hero-name lengths do not make the rows ragged. */
 .perf-tab-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 6px;
   padding-left: 8px;
   border-left: 4px solid #237a3b;
@@ -2430,14 +2431,24 @@ a.player-card-head {
 }
 
 .perf-tabs button {
+  min-width: 0;
   padding: 3px 8px 3px 3px;
   border: 1px solid var(--line);
   border-radius: 8px;
   color: var(--ink);
   font: inherit;
   font-size: 0.85rem;
+  text-align: left;
   background: #fffdf7;
   cursor: pointer;
+}
+
+.perf-tabs button .icon-label {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .perf-tabs button[aria-selected="true"] {
@@ -2446,9 +2457,21 @@ a.player-card-head {
   background: var(--gold-100);
 }
 
+@media (max-width: 560px) {
+  .perf-tabs button {
+    padding: 3px;
+    text-align: center;
+  }
+
+  .perf-tabs button .icon-label {
+    justify-content: center;
+    font-size: 0;
+  }
+}
+
 .perf-panel {
   display: grid;
-  gap: 18px;
+  gap: 22px;
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -2460,6 +2483,8 @@ a.player-card-head {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 16px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
 }
 
 .perf-head .draft-meta {
@@ -2485,20 +2510,69 @@ a.player-card-head {
   gap: 4px;
 }
 
+/* Two blocks side by side share a head row and a body row, so their tables start level. */
 .perf-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
-  gap: 18px;
-  align-items: start;
+  grid-template-rows: auto auto;
+  gap: 22px 24px;
+}
+
+.perf-grid > .perf-block {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: 0;
+}
+
+/* Wide tables scroll inside their block instead of stretching the panel. */
+.perf-panel > *,
+.perf-grid > .perf-block,
+.perf-block-body {
+  min-width: 0;
+}
+
+.perf-block-head {
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--gold-100);
 }
 
 .perf-block h4 {
-  margin: 0 0 8px;
+  margin: 0;
   color: var(--red-900);
+  font-size: 1rem;
 }
 
-.perf-block + .perf-block {
+.perf-note,
+.perf-block-body > p.perf-note {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.perf-sub-block {
   margin-top: 18px;
+}
+
+.perf-sub-block h4 {
+  padding-bottom: 6px;
+  border-bottom: 2px solid var(--gold-100);
+}
+
+.perf-kill-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.perf-kill-line b {
+  min-width: 4em;
+  color: var(--red-900);
+  font-size: 0.85rem;
 }
 
 .perf-bench {
@@ -2506,10 +2580,6 @@ a.player-card-head {
   flex-wrap: wrap;
   gap: 12px 24px;
   align-items: center;
-}
-
-.perf-bench h4 {
-  flex-basis: 100%;
 }
 
 .perf-bench .pc-dims {
@@ -2557,17 +2627,30 @@ a.player-card-head {
   background: #4a6fb5;
 }
 
-.perf-table,
-.perf-talents {
+/* One table style for the whole panel. */
+.perf-panel .data-table {
   min-width: 0;
+  width: 100%;
+}
+
+.perf-panel .data-table th,
+.perf-panel .data-table td {
+  padding: 5px 8px;
+  font-size: 0.82rem;
+  vertical-align: middle;
+}
+
+.perf-panel .data-table th {
+  white-space: nowrap;
 }
 
 .perf-label {
   font-weight: 600;
+  white-space: nowrap;
 }
 
-.perf-table .chip {
-  white-space: normal;
+.perf-label .chip {
+  white-space: nowrap;
 }
 
 .perf-table td.better {
@@ -2580,10 +2663,16 @@ a.player-card-head {
   font-weight: 800;
 }
 
+.perf-sub {
+  display: block;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 400;
+}
+
 .perf-talents td {
   width: 45%;
-  font-size: 0.82rem;
-  color: var(--muted);
+  color: var(--ink);
   white-space: normal;
 }
 
@@ -2605,6 +2694,66 @@ a.player-card-head {
   background: var(--gold-100);
 }
 
-.perf-block > p {
-  margin: 6px 0;
+.perf-skills th,
+.perf-skills td {
+  padding: 4px 5px;
+}
+
+.perf-skills td.skill-point {
+  background: var(--gold-100);
+  color: var(--red-900);
+  font-weight: 800;
+  text-align: center;
+}
+
+.ability-img {
+  width: 22px;
+  height: 22px;
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.duration-table {
+  min-width: 0;
+  max-width: 560px;
+  margin-top: 12px;
+}
+
+.duration-table .bar-cell {
+  width: 45%;
+}
+
+.duration-bar {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--gold-500);
+}
+
+.perf-chart {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The chart's title and key above it, so it does not read as the next chart's title. */
+.perf-chart figcaption {
+  order: -1;
+  margin: 0 0 2px;
+}
+
+.perf-kill-line {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.perf-kill-line b {
+  flex: none;
+  padding-top: 4px;
+}
+
+.perf-kill-line .chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px;
 }

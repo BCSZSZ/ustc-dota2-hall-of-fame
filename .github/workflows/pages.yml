@@ -13,6 +13,7 @@ on:
       - "stratz.py"
       - "position_stats.py"
       - "hero_meta.py"
+      - "hero_builds.py"
       - "replay_events.py"
       - "hero_names_zh.json"
       - "mmr-api/**"

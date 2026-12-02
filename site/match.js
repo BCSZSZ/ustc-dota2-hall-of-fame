@@ -3,7 +3,7 @@
 import { deathReview } from "./deaths.js?v=9";
 import { laneReview } from "./lanes.js?v=11";
 import { matchMap } from "./map.js?v=9";
-import { performanceSection } from "./performance.js?v=1";
+import { performanceSection } from "./performance.js?v=2";
 import {
   LANE_TEXT, comebackTag, el, estimateTag, formatDate, formatDuration, gradeBadge, hero, heroIcon, heroLabel, impText, isMvp, isRadiant,
   item, itemIcon, loadData, methodLink, minutes, mvpBadge, playerLink, scoreText, scoreTip, state, teamPanel,

@@ -5,7 +5,7 @@
 import { loadDeaths } from "./deaths.js?v=9";
 import {
   LANE_TEXT, averageDims, el, gradeBadge, hero, heroIcon, heroLabel, impText, isMvp, isRadiant, item, itemIcon, methodLink,
-  minutes, mvpBadge, playerLink, radar, scoreText, scoreTip, state, titleChips, won,
+  minutes, mvpBadge, picture, playerLink, radar, scoreText, scoreTip, state, titleChips, won,
 } from "./stats-core.js?v=31";
 
 // OpenDota's percentile of this game among recent games on the same hero (match_details.py BENCHMARKS).
@@ -28,11 +28,31 @@ const NUMBERS = [
 const EDGE = 0.05;
 const TIERS = { 1: 10, 2: 15, 3: 20, 4: 25 };
 
-let talents = null;
-function loadTalents() {
-  talents ??= fetch("./data/constants.json").then((response) => (response.ok ? response.json() : {}))
-    .then((data) => data.talents || {}).catch(() => ({}));
-  return talents;
+// OpenDota /scenarios/itemTimings bucket upper edges in seconds (hero_builds.py).
+let builds = null;
+function loadBuilds() {
+  builds ??= fetch("./data/hero-builds.json").then((response) => (response.ok ? response.json() : {})).catch(() => ({}));
+  return builds;
+}
+
+// Median minute of OpenDota's purchases up to 30 minutes, interpolated within its time buckets.
+function openDotaMedian(rows) {
+  const total = rows.reduce((sum, [, games]) => sum + games, 0);
+  if (!total) return null;
+  let below = 0;
+  let start = 0;
+  for (const [edge, games] of rows) {
+    if (below + games >= total / 2) return { minute: (start + ((total / 2 - below) / games) * (edge - start)) / 60, count: total };
+    below += games;
+    start = edge;
+  }
+  return null;
+}
+
+let constants = null;
+function loadConstants() {
+  constants ??= fetch("./data/constants.json").then((response) => (response.ok ? response.json() : {})).catch(() => ({}));
+  return constants;
 }
 
 const selectedSlot = (match) => {
@@ -55,6 +75,23 @@ function versus(value, reference, lowerBetter) {
   return (change > 0) !== lowerBetter ? "better" : "worse";
 }
 
+// Every block: a head with the title and a one-line note, then the body. Side-by-side blocks share rows
+// (CSS subgrid), so their tables start at the same height whatever the note says.
+function block(title, note, body, { anchor = null, wide = false } = {}) {
+  return el("div", { class: `perf-block${wide ? " wide" : ""}` },
+    el("div", { class: "perf-block-head" }, el("h4", {}, title, anchor ? methodLink(anchor) : null), note ? el("p", { class: "perf-note" }, note) : null),
+    el("div", { class: "perf-block-body" }, body));
+}
+
+// A body filled in once its data arrives.
+function later(promise, render, waiting = "正在读取……") {
+  const body = el("div", {}, el("p", { class: "perf-note" }, waiting));
+  promise.then((value) => body.replaceChildren(...[render(value)].flat().filter(Boolean)));
+  return body;
+}
+
+const empty = (text) => el("p", { class: "perf-note" }, text);
+
 function header(match, player) {
   const result = won(match, player);
   return el("div", { class: "perf-head" },
@@ -74,15 +111,14 @@ function header(match, player) {
 
 function benchmarks(match, player) {
   const own = state.matches.flatMap((entry) => entry.players.filter((other) => other.account_id === player.account_id && other.dims));
-  return el("div", { class: "perf-block perf-bench" },
-    el("h4", {}, "同英雄百分位", methodLink("titles-abilities")),
+  return block("同英雄百分位", "OpenDota 近期同英雄比赛里的百分位；雷达实线本局，虚线本人联赛平均。", el("div", { class: "perf-bench" },
     player.bm ? el("div", { class: "pc-dims" }, BENCHMARKS.map(([key, label]) => el("div", { class: "pc-dim" },
       el("span", { class: "pc-dim-label" }, label),
       el("span", { class: "dim-bar" }, el("i", { style: `width:${player.bm[key] ?? 0}%` })),
       el("span", { class: "num" }, player.bm[key] ?? "—"))))
-      : el("p", { class: "draft-meta" }, "OpenDota 没有这场的同英雄基准。"),
-    player.dims ? el("div", { class: "perf-radar" }, radar(player.dims, { size: 170, compare: own.length > 1 ? averageDims(own) : null }),
-      el("small", { class: "draft-meta" }, "实线本局，虚线本人联赛平均")) : null);
+      : empty("OpenDota 没有这场的同英雄基准。"),
+    player.dims ? el("div", { class: "perf-radar" }, radar(player.dims, { size: 170, compare: own.length > 1 ? averageDims(own) : null })) : null),
+  { anchor: "titles-abilities" });
 }
 
 function lineChart(title, lines) {
@@ -115,9 +151,7 @@ function curves(match, player, detail) {
     { label: "本人", values: series(player.slot, key), cls: "own" },
     ...(opponent ? [{ label: `对位 ${hero(opponent.hero).name}`, values: series(opponent.slot, key), cls: "rival" }] : []),
   ])).filter(Boolean);
-  return el("div", { class: "perf-block" },
-    el("h4", {}, "逐分钟曲线", opponent ? el("small", { class: "draft-meta" }, ` 对位：敌方 ${player.pos} 号位`) : null),
-    charts.length ? el("div", { class: "perf-charts" }, charts) : el("p", { class: "draft-meta" }, "这场没有逐分钟数据（需要 OpenDota 解析完成）。"));
+  return charts.length ? el("div", { class: "perf-charts" }, charts) : empty("这场没有逐分钟数据（需要 OpenDota 解析完成）。");
 }
 
 function numbers(match, player) {
@@ -134,66 +168,142 @@ function numbers(match, player) {
       el("td", { class: `num ${versus(value, reference, lowerBetter)}` }, shown(value, unit)),
       el("td", { class: "num" }, shown(reference, unit)));
   });
-  return el("div", { class: "perf-block" },
-    el("h4", {}, "本局数据"),
-    el("p", { class: "draft-meta" }, player.pos
-      ? `对照：联赛其他场次的 ${player.pos} 号位平均（${peers.length} 人次），随时长增长的数字按本局时长折算；相差 5% 以上着色。`
-      : "这场判断不了号位，没有同号位对照。"),
-    el("div", { class: "table-scroll" }, el("table", { class: "data-table perf-table" },
-      el("thead", {}, el("tr", {}, ["", "本局", "同号位平均"].map((text) => el("th", { scope: "col" }, text)))),
-      el("tbody", {}, rows))));
+  return block("本局数据", player.pos
+    ? `对照联赛其他场次 ${player.pos} 号位平均（${peers.length} 人次，累计量按本局时长折算），相差 5% 以上着色。`
+    : "这场判断不了号位，没有同号位对照。",
+  el("div", { class: "table-scroll" }, el("table", { class: "data-table perf-table" },
+    el("thead", {}, el("tr", {}, ["数据", "本局", "同号位平均"].map((text) => el("th", { scope: "col" }, text)))),
+    el("tbody", {}, rows))), { anchor: "titles-performance" });
 }
 
 function items(match, player) {
   const entries = Object.entries(player.built || {}).sort((a, b) => (a[1] ?? Infinity) - (b[1] ?? Infinity));
-  if (!entries.length) return el("div", { class: "perf-block" }, el("h4", {}, "出装时间"), el("p", { class: "draft-meta" }, "这场没有购买记录。"));
+  return block("出装时间", "主要装备首次购买的分钟。联赛列括号里是人次；高分段是神话、冠绝一世同英雄同号位的首件平均，小字为购买率；OpenDota 是全分段 30 分钟内的中位。",
+    entries.length ? later(loadBuilds(), (data) => itemTable(match, player, entries, data)) : empty("这场没有购买记录。"),
+    { anchor: "titles-builds", wide: true });
+}
+
+function itemTable(match, player, entries, data) {
+  const high = data.stratz?.[String(player.hero)]?.[String(player.pos)];
+  const wide = data.opendota?.[String(player.hero)] || {};
+  const highCell = (key) => {
+    const entry = high?.items?.[key];
+    if (!entry) return el("td", { class: "num" }, "—");
+    const [count, minute, wins] = entry;
+    return el("td", { class: "num", title: `${data.stratz_label}：${count} 场买过（${Math.round((count / high.matches) * 100)}%），首件平均 ${minute} 分钟，这些场胜率 ${Math.round((wins / count) * 100)}%` },
+      `${Math.round(minute)}′`, el("small", { class: "perf-sub" }, `${Math.round((count / high.matches) * 100)}% 买`));
+  };
+  const wideCell = (key) => {
+    const median = wide[key] ? openDotaMedian(wide[key]) : null;
+    return el("td", { class: "num", title: median ? `${data.opendota_label}：中位 ${median.minute.toFixed(1)} 分钟（${median.count} 次）` : "" },
+      median ? `${Math.round(median.minute)}′` : "—");
+  };
   const others = state.matches.filter((entry) => entry.match_id !== match.match_id).flatMap((entry) => entry.players);
   const timing = (list, key) => {
     const times = list.map((other) => other.built?.[key]).filter(Number.isFinite);
     return times.length ? { time: mean(times), count: times.length } : null;
   };
   const cell = (stat) => el("td", { class: "num" }, stat ? `${minutes(stat.time)}（${stat.count}）` : "—");
-  return el("div", { class: "perf-block" },
-    el("h4", {}, "出装时间"),
-    el("p", { class: "draft-meta" }, "主要装备首次购买的分钟，括号里是平均用到的人次。"),
-    el("div", { class: "table-scroll" }, el("table", { class: "data-table perf-table" },
-      el("thead", {}, el("tr", {}, ["装备", "本局", "本人此英雄", "联赛同号位"].map((text) => el("th", { scope: "col" }, text)))),
+  return el("div", { class: "table-scroll" }, el("table", { class: "data-table perf-table perf-items" },
+    el("thead", {}, el("tr", {}, ["装备", "本局", "本人此英雄", "联赛同号位", "高分段", "OpenDota"].map((text) => el("th", { scope: "col" }, text)))),
       el("tbody", {}, entries.map(([key, time]) => el("tr", {},
         el("td", { class: "perf-label" }, el("span", { class: "chip", title: item(key).name }, itemIcon(key), item(key).name)),
         el("td", { class: "num" }, time === null ? "终局" : minutes(time)),
         cell(timing(others.filter((other) => other.account_id === player.account_id && other.hero === player.hero), key)),
-        cell(player.pos ? timing(others.filter((other) => other.pos === player.pos), key) : null)))))));
+        cell(player.pos ? timing(others.filter((other) => other.pos === player.pos), key) : null),
+        highCell(key), wideCell(key))))));
 }
 
 function talentTable(player) {
-  const box = el("div", { class: "perf-block" }, el("h4", {}, "天赋"), el("p", { class: "draft-meta" }, "正在读取天赋……"));
-  loadTalents().then((all) => {
+  return later(Promise.all([loadConstants(), loadBuilds()]), ([{ talents: all = {} }, data]) => {
+    const high = data.stratz?.[String(player.hero)]?.[String(player.pos)]?.talents || {};
+    // Every league game on this hero, by the side picked first in each tier.
+    const league = state.matches.flatMap((entry) => entry.players.filter((other) => other.hero === player.hero && other.talents?.length));
     const list = all[String(player.hero)] || [];
     const picks = new Map((player.talents || []).map((pick) => [pick.tier, pick]));
     // OpenDota lists each tier's right-hand talent first (match_details.py _talent_picks).
     const side = (tier, which) => list.filter((talent) => talent.tier === tier)[which === "R" ? 0 : 1];
+    const share = (tier, which) => {
+      const mine = high[String(side(tier, which)?.id)]?.[0];
+      const other = high[String(side(tier, which === "L" ? "R" : "L")?.id)]?.[0];
+      return Number.isFinite(mine) && Number.isFinite(other) && mine + other ? `高分段 ${Math.round((mine / (mine + other)) * 100)}%` : "高分段 —";
+    };
+    const leagueCount = (tier, which) => {
+      const games = league.filter((other) => other.talents.some((pick) => pick.tier === tier));
+      const count = games.filter((other) => other.talents.find((pick) => pick.tier === tier).side === which).length;
+      return games.length ? `联赛 ${count}/${games.length}` : "联赛 —";
+    };
     const option = (tier, which) => {
       const pick = picks.get(tier);
       const chosen = pick && (pick.side === which || pick.both);
-      return el("td", { class: `talent-option${chosen ? " chosen" : ""}` }, side(tier, which)?.text ?? "—");
+      return el("td", { class: `talent-option${chosen ? " chosen" : ""}` }, side(tier, which)?.text ?? "—",
+        el("small", { class: "perf-sub" }, `${share(tier, which)} · ${leagueCount(tier, which)}`));
     };
-    box.replaceChildren(el("h4", {}, "天赋"),
+    return [
       list.length ? el("table", { class: "data-table perf-talents" }, el("tbody", {}, [4, 3, 2, 1].map((tier) =>
         el("tr", {}, option(tier, "L"), el("td", { class: "perf-level" }, `${TIERS[tier]} 级`), option(tier, "R")))))
-        : el("p", { class: "draft-meta" }, "没有这个英雄的天赋数据。"),
-      picks.size ? null : el("p", { class: "draft-meta" }, "这场没有天赋记录。"));
+        : empty("没有这个英雄的天赋数据。"),
+      picks.size ? null : empty("这场没有天赋记录。"),
+    ];
   });
-  return box;
+}
+
+// Each ability's skill points in order (OpenDota's ability_upgrades_arr), with the point it was first learned
+// here, the median in this hero's other league games, and STRATZ high-bracket's most common first-learn level.
+function skills(match, player) {
+  return block("技能加点", "格子里是第几个技能点加给了哪个技能、加到几级（天赋格写天赋层的等级）。首学：本局第几点第一次学；联赛：这个英雄其他联赛场次的中位；高分段：最常见的首学等级和占比。",
+    player.skills?.length ? later(Promise.all([loadConstants(), loadBuilds()]), (loaded) => skillTable(match, player, ...loaded))
+      : empty("这场没有加点记录（2026-12-02 起采集）。"), { anchor: "titles-builds", wide: true });
+}
+
+function skillTable(match, player, { abilities = {}, talents: all = {} }, data) {
+  {
+    const talentTier = new Map((all[String(player.hero)] || []).map((talent) => [talent.id, talent.tier]));
+    const rowKey = (id) => (abilities[String(id)] ? String(id) : talentTier.has(id) ? "talent" : "other");
+    const keys = [...new Set(player.skills.map(rowKey))].sort((a, b) => (a === "other") - (b === "other") || (a === "talent") - (b === "talent"));
+    const firstPoint = (list, key) => {
+      const index = list.findIndex((id) => String(id) === key);
+      return index < 0 ? null : index + 1;
+    };
+    const league = state.matches.filter((entry) => entry.match_id !== match.match_id)
+      .flatMap((entry) => entry.players.filter((other) => other.hero === player.hero && other.skills?.length));
+    const median = (values) => {
+      const sorted = values.filter((value) => value !== null).sort((a, b) => a - b);
+      return sorted.length ? sorted[Math.floor((sorted.length - 1) / 2)] : null;
+    };
+    const high = data.stratz?.[String(player.hero)]?.[String(player.pos)];
+    const highFirst = (key) => {
+      const rows = high?.skills?.[key];
+      if (!rows?.length) return el("td", { class: "num" }, "—");
+      const total = rows.reduce((sum, [, count]) => sum + count, 0);
+      const [level, count] = rows.reduce((best, row) => (row[1] > best[1] ? row : best));
+      return el("td", { class: "num", title: `${data.stratz_label}：${total} 场学过，${count} 场在 ${level} 级首学` },
+        `${level} 级`, el("small", { class: "perf-sub" }, `${Math.round((count / total) * 100)}%`));
+    };
+    const counts = new Map();
+    const label = (key) => (key === "talent" ? "天赋" : key === "other" ? "其他" : el("span", { class: "icon-label" },
+      picture(`./img/abilities/${key}.webp`, abilities[key].name, "ability-img"), abilities[key].name));
+    return el("div", { class: "table-scroll" }, el("table", { class: "data-table perf-table perf-skills" },
+        el("thead", {}, el("tr", {}, el("th", { scope: "col" }, "技能"), player.skills.map((_, index) => el("th", { scope: "col", class: "num" }, String(index + 1))),
+          ["首学", "联赛", "高分段"].map((text) => el("th", { scope: "col", class: "num" }, text)))),
+        el("tbody", {}, keys.map((key) => el("tr", {},
+          el("td", { class: "perf-label" }, label(key)),
+          player.skills.map((id) => {
+            if (rowKey(id) !== key) return el("td", {});
+            counts.set(id, (counts.get(id) || 0) + 1);
+            const text = key === "talent" ? String(TIERS[talentTier.get(id)]) : key === "other" ? "+" : String(counts.get(id));
+            return el("td", { class: "skill-point", title: key === "talent" ? (all[String(player.hero)].find((talent) => talent.id === id)?.text ?? "") : "" }, text);
+          }),
+          el("td", { class: "num" }, shown(key.match(/^\d+$/) ? firstPoint(player.skills, key) : null)),
+          el("td", { class: "num" }, key.match(/^\d+$/) ? shown(median(league.map((other) => firstPoint(other.skills, key)))) : "—"),
+          key.match(/^\d+$/) ? highFirst(key) : el("td", { class: "num" }, "—"))))));
+  }
 }
 
 function kills(match, player) {
-  const box = el("div", { class: "perf-block" }, el("h4", {}, "击杀与阵亡"), el("p", { class: "draft-meta" }, "正在读取死亡记录……"));
-  loadDeaths().then((rows) => {
+  return later(loadDeaths(), (rows) => {
     const deaths = rows.filter((row) => row.match_id === match.match_id);
-    if (!deaths.length) {
-      box.replaceChildren(el("h4", {}, "击杀与阵亡"), el("p", { class: "draft-meta" }, "这场还没有死亡记录（需要 OpenDota 解析完成）。"));
-      return;
-    }
+    if (!deaths.length) return empty("这场还没有死亡记录（需要 OpenDota 解析完成）。");
     const tally = (list, keyOf) => [...list.reduce((map, row) => map.set(keyOf(row), (map.get(keyOf(row)) ?? 0) + 1), new Map())]
       .sort((a, b) => b[1] - a[1]);
     const heroChip = (slot, count) => {
@@ -202,25 +312,31 @@ function kills(match, player) {
     };
     const killed = tally(deaths.filter((row) => row.killer === player.slot), (row) => row.slot);
     const by = tally(deaths.filter((row) => row.slot === player.slot), (row) => (typeof row.killer === "number" ? row.killer : "unit"));
-    const line = (label, list) => el("p", {}, el("b", {}, label), list.length
+    const line = (label, list) => el("p", { class: "perf-kill-line" }, el("b", {}, label), list.length
       ? el("span", { class: "chips" }, list.map(([slot, count]) => (slot === "unit"
         ? el("span", { class: "chip" }, `塔、小兵、野怪等 ×${count}`) : heroChip(slot, count))))
-      : el("span", { class: "draft-meta" }, " 无"));
-    box.replaceChildren(el("h4", {}, "击杀与阵亡"),
-      el("p", { class: "draft-meta" }, "按死亡记录里的最后一击计，和记分板的击杀数可能差几个（例如被小兵补掉的不算英雄击杀）。"),
-      line("击杀了：", killed), line("被击杀：", by));
+      : el("span", { class: "perf-note" }, "无"));
+    return [line("击杀了", killed), line("被击杀", by)];
   });
-  return box;
 }
 
 function panel(match, slot, loadDetail) {
   const player = match.players.find((entry) => entry.slot === slot);
-  const charts = el("div", { class: "perf-block" }, el("p", { class: "draft-meta" }, "正在读取曲线……"));
-  loadDetail(match).then((detail) => charts.replaceWith(curves(match, player, detail)));
+  const opponent = player.pos ? match.players.find((other) => isRadiant(other) !== isRadiant(player) && other.pos === player.pos) : null;
   return el("div", { class: "perf-panel" },
     header(match, player),
-    el("div", { class: "perf-grid" }, benchmarks(match, player), charts),
-    el("div", { class: "perf-grid" }, numbers(match, player), el("div", {}, items(match, player), talentTable(player), kills(match, player))));
+    el("div", { class: "perf-grid" },
+      benchmarks(match, player),
+      block("逐分钟曲线", opponent ? `整局每分钟；实线本人，虚线敌方 ${player.pos} 号位${hero(opponent.hero).name}。` : "整局每分钟。",
+        later(loadDetail(match), (detail) => curves(match, player, detail), "正在读取曲线……"))),
+    el("div", { class: "perf-grid" },
+      numbers(match, player),
+      block("天赋", "亮色为本局先点的一边；小字为高分段这一层的选择比例和联赛里这个英雄先点它的次数。",
+        [talentTable(player), el("div", { class: "perf-sub-block" }, el("h4", {}, "击杀与阵亡"),
+          el("p", { class: "perf-note" }, "按死亡记录的最后一击计，和记分板可能差几个。"), kills(match, player))],
+        { anchor: "titles-performance" })),
+    items(match, player),
+    skills(match, player));
 }
 
 export function performanceSection(match, loadDetail) {
