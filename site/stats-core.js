@@ -365,7 +365,8 @@ function computeScores() {
 // One game's score has a within-player SD of about 24, so a few games' mean is mostly luck. The home page
 // sorts by the mean shrunk toward what the player's 基础 MMR predicts: k virtual games at
 // prior = league mean + β·(基础 MMR − game-weighted league 基础 MMR). β is the weighted regression slope of
-// players' mean score on 基础 MMR (2026-12-02); k = 10 was chosen by split-half prediction (methods.html#rating-average).
+// players' mean score on 基础 MMR (2026-12-02); k = 10 was chosen by split-half prediction. fit_score_prior.mjs
+// reruns the analysis (methods.html#rating-average).
 const SCORE_PRIOR_GAMES = 10;
 const SCORE_PER_MMR = 0.0038;
 

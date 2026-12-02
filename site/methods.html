@@ -303,12 +303,12 @@
           <table class="methods-table num">
             <thead><tr><th>方法</th><th>原始场均</th><th>联赛均值 k=2</th><th>联赛均值 k=5</th><th>联赛均值 k=10</th><th>联赛均值 k=30</th><th>MMR 预期 k=5</th><th>MMR 预期 k=10</th><th>MMR 预期 k=20</th><th>MMR 预期 k=30</th><th>只用 MMR</th></tr></thead>
             <tbody>
-              <tr><td>均方根误差</td><td>14.75</td><td>12.36</td><td>11.34</td><td>10.77</td><td>10.39</td><td>11.35</td><td>10.71</td><td>10.31</td><td>10.18</td><td>9.98</td></tr>
-              <tr><td>误差平方变化</td><td>—</td><td>−29.8%</td><td>−40.9%</td><td>−46.7%</td><td>−50.4%</td><td>−40.8%</td><td>−47.3%</td><td>−51.1%</td><td>−52.4%</td><td>−54.2%</td></tr>
+              <tr><td>均方根误差</td><td>14.67</td><td>12.33</td><td>11.33</td><td>10.77</td><td>10.41</td><td>11.31</td><td>10.68</td><td>10.29</td><td>10.15</td><td>9.96</td></tr>
+              <tr><td>误差平方变化</td><td>—</td><td>−29.4%</td><td>−40.4%</td><td>−46.1%</td><td>−49.7%</td><td>−40.6%</td><td>−47.0%</td><td>−50.9%</td><td>−52.1%</td><td>−53.9%</td></tr>
             </tbody>
           </table>
         </div>
-        <p>“联赛均值”是所有人都向 μ 收缩（β = 0）。同样的 k 下，MMR 预期只比联赛均值好一点（10.71 对 10.77）；用 MMR 主要是让收缩方向符合“高分选手评分本来就高”。这些数字是一次性的分析脚本算的，脚本没有留在仓库里；场次多了以后可以按同样步骤重估 β 和 k。</p>
+        <p>“联赛均值”是所有人都向 μ 收缩（β = 0）。同样的 k 下，MMR 预期只比联赛均值好一点（10.68 对 10.77）；用 MMR 主要是让收缩方向符合“高分选手评分本来就高”。本节所有数字都由仓库根目录的 <code>fit_score_prior.mjs</code> 算出（<code>node fit_score_prior.mjs</code>）：它按网站同样的方式读取 <code>site/data</code> 和共享 MMR（只读），依次输出上面 6 步的结果和每名选手的修正评分；随机抽样用固定种子，同样的数据重跑得到同样的数字。场次多了以后重跑它，按输出更新 <code>site/stats-core.js</code> 里的 β 和 k。</p>
       </section>
 
       <section class="panel methods-chapter" id="titles">
