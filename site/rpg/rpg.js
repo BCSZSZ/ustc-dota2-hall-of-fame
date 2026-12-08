@@ -446,40 +446,55 @@ const MIN_PLAYS = 5; // plays needed for the rate and average records
 
 function renderBonus(view) {
   view.append(heading("MINI GAMES", "小游戏",
-    "奖励关卡里每名光荣榜选手拿到的金钱。比赛类小游戏的第一名比其他人多拿 200 或 400 金（并列时平分），据此算出冠军；英雄炮弹和环球旅行是全队一起拿钱，没有冠军。录像结算里只有金钱，没有属性书和命。"));
+    "金钱、属性书和命是每人自己在小游戏里捡到的，从录像里的每一次拾取读出，四人加起来就是全队的数（平衡表演还有一部分奖励不是捡的，不算在个人里；英雄炮弹的金钱不是捡来的，所以只有属性书和命）。结算时四人分到的金钱一样多，只有独轮车大赛、平衡表演、神秘洗牌和马戏团大乱斗的第一名另多 200 或 400 金（并列时平分），冠军据此认定；英雄炮弹和环球旅行没有冠军。较早读过的对局要等重新解析录像后才有个人数据。"));
   const rows = visibleRows();
-  // game -> { plays: [{row, gold, champion}], contest }
+  // game -> { plays: [{row, share, champion, gold, tomes, lives}], contest }
   const games = new Map();
   for (const row of rows) {
-    for (const [game, gold, champion] of row.bonus ?? []) {
+    for (const [game, share, champion, gold, tomes, lives] of row.bonus ?? []) {
       if (!games.has(game)) games.set(game, { plays: [], contest: false });
-      games.get(game).plays.push({ row, gold, champion });
+      games.get(game).plays.push({ row, share, champion, gold, tomes, lives });
       if (champion) games.get(game).contest = true;
     }
   }
   if (!games.size) return view.append(empty());
   const order = [...games].sort((a, b) => b[1].plays.length - a[1].plays.length);
+  // Averages over the plays whose replay was read for them.
+  const average = (plays, key) => {
+    const known = plays.filter((play) => play[key] != null);
+    return known.length ? mean(known, (play) => play[key]) : null;
+  };
+  const one = (value) => (value == null ? "—" : value.toFixed(1));
+  const summarize = (plays) => ({
+    n: plays.length, wins: plays.filter((play) => play.champion).length,
+    gold: average(plays, "gold"), tomes: average(plays, "tomes"), lives: average(plays, "lives"),
+    tomeSum: plays.reduce((sum, play) => sum + (play.tomes ?? 0), 0),
+    lifeSum: plays.reduce((sum, play) => sum + (play.lives ?? 0), 0),
+    read: plays.filter((play) => play.tomes != null).length,
+  });
 
-  // One row per player, a column per game: average gold, and titles won in contests.
+  // One row per player, a column per game.
   const players = [...groupBy(rows, (row) => row.a).keys()].map((account) => {
     const byGame = Object.fromEntries(order.map(([game, entry]) => {
       const own = entry.plays.filter((play) => play.row.a === account);
-      return [game, own.length ? { n: own.length, gold: mean(own, (play) => play.gold), wins: own.filter((play) => play.champion).length } : null];
+      return [game, own.length ? summarize(own) : null];
     }));
     return { account, byGame };
   }).filter((player) => Object.values(player.byGame).some(Boolean));
   view.append(el("h3", {}, "选手 × 小游戏"),
-    el("p", { class: "caption" }, "每格是平均金钱；比赛类小游戏下面是冠军次数和参加次数。点表头排序。"),
+    el("p", { class: "caption" }, "每格是平均每局捡到的金钱（英雄炮弹是属性书），下面是冠军次数和参加次数，再下面是平均每局的属性书和命；只有部分对局有个人数据时，平均只算这些局。点表头排序。"),
     sortableTable([
       { label: "选手", value: (player) => playerName(player.account) },
       ...order.map(([game, entry]) => ({
         label: name("room", game),
-        value: (player) => player.byGame[game]?.gold ?? null,
+        value: (player) => player.byGame[game]?.gold ?? player.byGame[game]?.tomes ?? null,
         render: (player) => {
           const cell = player.byGame[game];
           if (!cell) return el("span", { class: "dim" }, "—");
-          return el("span", { class: "bonus-cell" }, el("strong", {}, fmt(cell.gold)),
-            el("small", {}, entry.contest ? `🏆 ${cell.wins} / ${cell.n}` : `${cell.n} 次`));
+          const main = cell.gold != null ? fmt(cell.gold) : cell.tomes != null ? `书 ${one(cell.tomes)}` : "—";
+          return el("span", { class: "bonus-cell" }, el("strong", {}, main),
+            el("small", {}, entry.contest ? `🏆 ${cell.wins} / ${cell.n}` : `${cell.n} 次`),
+            cell.read ? el("small", {}, `${cell.read < cell.n ? `据 ${cell.read} 局：` : ""}书 ${one(cell.tomes)} · 命 ${one(cell.lives)}`) : null);
         },
       })),
     ], players, 1));
@@ -487,14 +502,20 @@ function renderBonus(view) {
   for (const [game, entry] of order) {
     const plays = entry.plays;
     const runs = new Set(plays.map((play) => play.row.m)).size;
+    const read = new Set(plays.filter((play) => play.tomes != null).map((play) => play.row.m)).size;
+    const all = summarize(plays);
     view.append(el("h3", {}, name("room", game)),
-      el("p", { class: "caption" }, `出现在 ${runs} 局 · 光荣榜选手平均每人 ${fmt(mean(plays, (play) => play.gold))} 金${entry.contest ? "" : " · 全队同额，没有冠军"}`));
+      el("p", { class: "caption" }, [
+        `出现在 ${runs} 局`, `每人平均分到 ${fmt(mean(plays, (play) => play.share))} 金`,
+        read ? `${read} 局有个人数据：平均每人捡到 ${all.gold != null ? `${fmt(all.gold)} 金、` : ""}${one(all.tomes)} 本属性书、${one(all.lives)} 条命` : "还没有个人数据",
+        entry.contest ? "" : "没有第一名奖励，所以没有冠军",
+      ].filter(Boolean).join(" · ")));
     const cards = [];
     const richest = best(plays, (play) => play.gold);
-    if (richest) cards.push(recordCard({ label: "单局最多金钱", value: fmt(richest.score), row: richest.item.row, portrait: heroPortrait(richest.item.row.h) }));
-    const perPlayer = [...groupBy(plays, (play) => play.row.a)].map(([account, own]) => ({
-      account, n: own.length, wins: own.filter((play) => play.champion).length, gold: mean(own, (play) => play.gold),
-    }));
+    if (richest) cards.push(recordCard({ label: "单局捡钱最多", value: fmt(richest.score), row: richest.item.row, portrait: heroPortrait(richest.item.row.h) }));
+    const bookish = best(plays, (play) => play.tomes);
+    if (bookish) cards.push(recordCard({ label: "单局属性书最多", value: `${bookish.score} 本`, row: bookish.item.row, portrait: heroPortrait(bookish.item.row.h), kind: "boss" }));
+    const perPlayer = [...groupBy(plays, (play) => play.row.a)].map(([account, own]) => ({ account, ...summarize(own) }));
     const playerCard = (label, value, player, note, kind = "") => el("div", { class: `record-card ${kind}` },
       el("span", { class: "portrait player-mark" }, playerName(player.account).slice(0, 1)),
       el("span", { class: "record-label" }, label), el("strong", {}, value),
@@ -505,8 +526,13 @@ function renderBonus(view) {
       const rate = best(perPlayer.filter((player) => player.n >= MIN_PLAYS), (player) => player.wins / player.n);
       if (rate) cards.push(playerCard("冠军率最高", pct(rate.score), rate.item, `${rate.item.wins} / ${rate.item.n} 次 · 至少 ${MIN_PLAYS} 次`, "hero-best"));
     }
-    const rich = best(perPlayer.filter((player) => player.n >= MIN_PLAYS), (player) => player.gold);
-    if (rich) cards.push(playerCard("平均金钱最高", fmt(rich.score), rich.item, `参加 ${rich.item.n} 次 · 至少 ${MIN_PLAYS} 次`, "boss"));
+    const enough = perPlayer.filter((player) => player.read >= MIN_PLAYS);
+    const rich = best(enough, (player) => player.gold);
+    if (rich) cards.push(playerCard("平均捡钱最高", fmt(rich.score), rich.item, `${rich.item.read} 局有数据 · 至少 ${MIN_PLAYS} 局`));
+    const tomes = best(perPlayer, (player) => player.tomeSum);
+    if (tomes) cards.push(playerCard("属性书最多", `${tomes.score} 本`, tomes.item, `${tomes.item.read} 局 · 平均 ${one(tomes.item.tomes)} 本`, "boss"));
+    const lives = best(perPlayer, (player) => player.lifeSum);
+    if (lives) cards.push(playerCard("命最多", `${lives.score} 条`, lives.item, `${lives.item.read} 局 · 平均 ${one(lives.item.lives)} 条`, "boss"));
     view.append(el("div", { class: "record-grid" }, cards));
   }
 }

@@ -291,16 +291,23 @@ def _loadout(item: dict[str, Any]) -> list[Any]:
                            for affix in item.get("affix_list") or []]]
 
 
-def bonus_gold(rooms: list[dict[str, Any]], player_id: str) -> list[list[Any]]:
-    """[room, gold, champion] for each bonus round. The winner of a contest round gets more gold than the rest (+200
-    or +400 in the 2026-12 games, split when tied); in a team round everyone gets the same, so no one wins it."""
+def bonus_gold(rooms: list[dict[str, Any]], player_id: str, played: list[dict[str, Any]] | None = None) -> list[list[Any]]:
+    """[room, share, champion, gold, tomes, lives] for each bonus round. The share is the gold the summary gives each
+    player: all four get the same, except that in four of the games the winner gets 200 or 400 more (split when tied;
+    checked on the 167 runs of 2026-12-08). Hero Cannonball and Rolling Globe have no such bonus, so no one wins them.
+    gold, tomes and lives are what this player picked up in the round (played: the run's "bonus", see
+    rpg_replay.bonus_rounds); None when the replay was not read for them, and gold None in Hero Cannonball, whose
+    gold is not picked up."""
+    picked = {entry["round"]: entry["players"] for entry in played or []}
     result = []
-    for room in rooms:
+    for number, room in enumerate(rooms, 1):
         golds = room.get("player_gold") or {}
         if not room["encounter_name"].startswith("bonus_") or player_id not in golds:
             continue
         gold, top = golds[player_id], max(golds.values())
-        result.append([room["encounter_name"], gold, int(gold == top > min(golds.values()))])
+        mine = picked.get(number, {}).get(player_id) or {}
+        result.append([room["encounter_name"], gold, int(gold == top > min(golds.values())),
+                       mine.get("gold"), mine.get("tomes"), mine.get("lives")])
     return result
 
 
@@ -346,7 +353,7 @@ def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str
                 "souv": [_loadout(item) for item in items if item.get("souvenir")],
                 "bosses": bosses,
                 "abil": [[ability["name"], ability.get("level")] for ability in player.get("ability_list") or []],
-                "bonus": bonus_gold(rooms, player_id),
+                "bonus": bonus_gold(rooms, player_id, run.get("bonus")),
             })
     return {"schema_version": 2, "generated_at_utc": _iso(now),
             "score": {"weights": WEIGHTS, "level_step": LEVEL_STEP, "full_rounds": FULL_ROUNDS},

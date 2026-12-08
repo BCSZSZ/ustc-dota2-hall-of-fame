@@ -35,7 +35,7 @@ from dotenv import load_dotenv
 from collector import LeagueCollectionError, OpenDotaLeagueClient, _known_account_ids
 from match_details import GIVE_UP_AFTER, _iso, _read, _write, schedule_retry
 from replays import REPO, Uploader, download, gh_uploader, plan_downloads, read_manifest, record_archives
-from rpg_replay import REPLAY_ERRORS, extract_summary
+from rpg_replay import REPLAY_ERRORS, extract_run
 
 TITLE = "迷乱奇境英雄榜"
 GAME_MODE = 19
@@ -252,43 +252,55 @@ def _download(http: httpx.Client, url: str, replay_dir: Path, match_id: int) -> 
     raise AssertionError("unreachable")
 
 
-def record_summary(data_dir: Path, row: dict[str, Any], summary: dict[str, Any] | None) -> None:
-    """Write runs/{id}.json (the replay summary with each player's account and hero) and its key facts to the row."""
+def record_summary(data_dir: Path, row: dict[str, Any], summary: dict[str, Any] | None,
+                   bonus: list[dict[str, Any]] | None = None) -> None:
+    """Write runs/{id}.json (the replay summary and mini-games with each player's account and hero) and the
+    summary's key facts to the row. bonus None: the replay was read before mini-games were, so the file has none."""
     accounts = {str(player_id): {"account_id": account, "hero_id": hero} for player_id, (account, hero) in enumerate(row["players"])}
-    _write(data_dir / "runs" / f"{row['match_id']}.json", {"match_id": row["match_id"], "players": accounts, "summary": summary})
+    run = {"match_id": row["match_id"], "players": accounts, "summary": summary}
+    _write(data_dir / "runs" / f"{row['match_id']}.json", run if bonus is None else {**run, "bonus": bonus})
     row["summary"] = summary is not None
     if summary is not None:
         row.update({key: summary.get(key) for key in SUMMARY_FIELDS[1:]})
 
 
+def release_url(entry: dict[str, Any], repo: str = REPO) -> str:
+    return f"https://github.com/{repo}/releases/download/{entry['tag']}/{entry['asset']}"
+
+
 def harvest(*, data_dir: Path, replay_dir: Path, client: Any, http: httpx.Client, now: datetime,
             upload: Uploader | None, budget: timedelta | None = None,
             monotonic: Callable[[], float] = time.monotonic) -> dict[str, int]:
-    """Download each replay that still has work: its summary is missing, or it is under KEEP_REPLAYS old and not
-    archived yet (upload is None: keep nothing). Extract the summary, upload, and delete the local copy. Missing
-    summaries go first, then newest first; no new download starts once budget has passed, and the next run goes on
-    from there."""
+    """Download each replay that still has work: its summary or mini-games are missing, or it is under KEEP_REPLAYS
+    old and not archived yet (upload is None: keep nothing). An archived replay comes from its Release. Extract the
+    summary and mini-games, upload, and delete the local copy. Missing summaries go first, then missing mini-games,
+    then newest first; no new download starts once budget has passed, and the next run goes on from there."""
     payload = _read(data_dir / "matches.json")
     rows = payload.get("matches", [])
     # A run stopped mid-way leaves summaries the index does not know yet.
+    stored: dict[int, dict[str, Any]] = {}
     for row in rows:
-        stored = data_dir / "runs" / f"{row['match_id']}.json"
-        if "summary" not in row and stored.exists():
-            record_summary(data_dir, row, _read(stored).get("summary"))
+        path = data_dir / "runs" / f"{row['match_id']}.json"
+        if path.exists():
+            stored[row["match_id"]] = run = _read(path)
+            if "summary" not in row:
+                record_summary(data_dir, row, run.get("summary"), run.get("bonus"))
     archived = read_manifest(data_dir)
     state = _read(data_dir / "pending.json")
     recent = (now - KEEP_REPLAYS).timestamp()
     todo = [row for row in rows if row.get("replay_url") and (
-        not (data_dir / "runs" / f"{row['match_id']}.json").exists()
-        or (upload is not None and row["start_time"] >= recent))]
+        "bonus" not in stored.get(row["match_id"], {}) or (upload is not None and row["start_time"] >= recent))]
+    # Read again from its Release: a summary stored before mini-games were read.
+    again = [row for row in todo if str(row["match_id"]) in archived and "bonus" not in stored.get(row["match_id"], {})]
     jobs = plan_downloads(
-        matches=todo, archived=archived if upload is not None else {},
+        matches=[row for row in todo if row not in again], archived=archived if upload is not None else {},
         raw_by_id={row["match_id"]: {"replay_url": row.get("replay_url")} for row in todo},
         pending=state.get("replays", {}), unavailable=set(state.get("replays_unavailable", [])),
         client=client, error_type=LeagueCollectionError, now=now,
     )
+    jobs += [(row["match_id"], release_url(archived[str(row["match_id"])]), "") for row in again]
     by_id = {row["match_id"]: row for row in rows}
-    jobs.sort(key=lambda job: ((data_dir / "runs" / f"{job[0]}.json").exists(), -by_id[job[0]]["start_time"]))
+    jobs.sort(key=lambda job: (job[0] in stored, "bonus" in stored.get(job[0], {}), -by_id[job[0]]["start_time"]))
     results: dict[int, dict[str, Any] | str] = {}
     summaries = kept = 0
     stop_at = monotonic() + budget.total_seconds() if budget is not None else None
@@ -301,7 +313,8 @@ def harvest(*, data_dir: Path, replay_dir: Path, client: Any, http: httpx.Client
         path = None
         try:
             path = _download(http, url, replay_dir, match_id)
-            record_summary(data_dir, row, extract_summary(path))
+            run = extract_run(path)
+            record_summary(data_dir, row, run["summary"], run["bonus"])
             summaries += 1
             if upload is not None and row["start_time"] >= recent and str(match_id) not in archived:
                 upload(tag, path)
@@ -315,7 +328,7 @@ def harvest(*, data_dir: Path, replay_dir: Path, client: Any, http: httpx.Client
                 path.unlink(missing_ok=True)
     _write(data_dir / "matches.json", payload)
     # Only failures and uploads go through the archive bookkeeping (1/2/4/8 hour retries, give up after 7 days).
-    tracked = [job for job in jobs if job[0] in results]
+    tracked = [job for job in jobs if job[0] in results and str(job[0]) not in archived]
     record_archives(data_dir=data_dir, jobs=tracked, results=results, match_ids=by_id, now=now)
     return {"summaries": summaries, "archived": kept, "failed": sum(isinstance(value, str) for value in results.values())}
 

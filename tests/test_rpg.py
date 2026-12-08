@@ -248,10 +248,37 @@ def test_summaries_written_by_a_stopped_run_reach_the_index(tmp_path: Path) -> N
     client = Responses({LIST.format(1): [{"match_id": 5, "start_time": START}], "/matches/5": event_match(5, url=True)})
     run(tmp_path, client, accounts=[1])
     (tmp_path / "runs").mkdir()
-    (tmp_path / "runs" / "5.json").write_text(json.dumps({"match_id": 5, "players": {}, "summary": {"ascension_level": 3, "won_game": 1}}))
+    (tmp_path / "runs" / "5.json").write_text(json.dumps({"match_id": 5, "players": {}, "summary": {"ascension_level": 3, "won_game": 1}, "bonus": []}))
     harvest(data_dir=tmp_path, replay_dir=tmp_path / "replays", client=client, http=replay_cdn(tmp_path), now=NOW, upload=None)
     row = read(tmp_path / "matches.json")["matches"][0]
     assert (row["summary"], row["ascension_level"]) == (True, 3)
+    assert read(tmp_path / "runs" / "5.json")["bonus"] == []
+
+
+def test_a_summary_read_before_mini_games_were_is_read_again_from_its_release(tmp_path: Path) -> None:
+    client = Responses({
+        LIST.format(1): [{"match_id": 5, "start_time": START}, {"match_id": 6, "start_time": START}],
+        "/matches/5": event_match(5, url=True), "/matches/6": event_match(6, url=True),
+    })
+    run(tmp_path, client, accounts=[1])
+    (tmp_path / "runs").mkdir()
+    for match_id in (5, 6):
+        (tmp_path / "runs" / f"{match_id}.json").write_text(json.dumps({"match_id": match_id, "players": {}, "summary": {}}))
+    (tmp_path / "replays.json").write_text(json.dumps(
+        {"replays": {"5": {"tag": "replays-rpg-2026-w49", "asset": "5.dem.bz2", "bytes": 1}}}))
+    body = fake_replay(tmp_path / "source.dem.bz2").read_bytes()
+    hosts = []
+    http = httpx.Client(transport=httpx.MockTransport(
+        lambda request: hosts.append(request.url.host) or httpx.Response(200, content=body)))
+    uploads = FakeUploads()
+    result = harvest(data_dir=tmp_path, replay_dir=tmp_path / "replays", client=client, http=http, now=NOW, upload=uploads)
+
+    # 5 comes from its Release and is not uploaded again; 6 was never archived, so it comes from Valve and is kept.
+    assert result == {"summaries": 2, "archived": 1, "failed": 0}
+    assert sorted(hosts) == ["github.com", "replay1.valve.net"]
+    assert uploads.uploaded == [("replays-rpg-2026-w49", "6.dem.bz2")]
+    assert all(read(tmp_path / "runs" / f"{match_id}.json")["bonus"] == [] for match_id in (5, 6))
+    assert set(read(tmp_path / "replays.json")["replays"]) == {"5", "6"}
 
 
 def test_steam_history_keeps_this_events_games_and_gives_none_when_steam_fails() -> None:

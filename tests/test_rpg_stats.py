@@ -86,7 +86,21 @@ def test_the_bonus_round_winner_is_the_one_with_more_gold_and_team_rounds_have_n
              {"encounter_name": "bonus_unicycle_race", "player_gold": {"0": 2890, "1": 2690, "2": 2690, "3": 2690}},
              {"encounter_name": "bonus_mystery_box", "player_gold": {"0": 3500, "1": 3500, "2": 3300, "3": 3300}},
              {"encounter_name": "bonus_rolling_globe", "player_gold": {"0": 2670, "1": 2670, "2": 2670, "3": 2670}}]
-    assert bonus_gold(rooms, "0") == [["bonus_unicycle_race", 2890, 1], ["bonus_mystery_box", 3500, 1],
-                                      ["bonus_rolling_globe", 2670, 0]]
-    assert bonus_gold(rooms, "2") == [["bonus_unicycle_race", 2690, 0], ["bonus_mystery_box", 3300, 0],
-                                      ["bonus_rolling_globe", 2670, 0]]
+    assert bonus_gold(rooms, "0") == [["bonus_unicycle_race", 2890, 1, None, None, None],
+                                      ["bonus_mystery_box", 3500, 1, None, None, None],
+                                      ["bonus_rolling_globe", 2670, 0, None, None, None]]
+    assert bonus_gold(rooms, "2") == [["bonus_unicycle_race", 2690, 0, None, None, None],
+                                      ["bonus_mystery_box", 3300, 0, None, None, None],
+                                      ["bonus_rolling_globe", 2670, 0, None, None, None]]
+
+
+def test_bonus_rounds_carry_what_each_player_picked_up_by_round_number() -> None:
+    rooms = [{"encounter_name": "combat_1_bubble_frogs", "player_gold": {"0": 100}},
+             {"encounter_name": "bonus_player_battle", "player_gold": {"0": 3900, "1": 3500}},
+             {"encounter_name": "bonus_hero_cannonball", "player_gold": {"0": 2000, "1": 2000}}]
+    played = [{"round": 2, "encounter_name": "bonus_player_battle", "gold": 3500,
+               "players": {"0": {"gold": 1278, "tomes": 0, "lives": 0}, "1": {"gold": 987, "tomes": 1, "lives": 0}}},
+              {"round": 3, "encounter_name": "bonus_hero_cannonball", "gold": 2000,
+               "players": {"0": {"gold": None, "tomes": 3, "lives": 1}, "1": {"gold": None, "tomes": 6, "lives": 0}}}]
+    assert bonus_gold(rooms, "0", played) == [["bonus_player_battle", 3900, 1, 1278, 0, 0],
+                                              ["bonus_hero_cannonball", 2000, 0, None, 3, 1]]
