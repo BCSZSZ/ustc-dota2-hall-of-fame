@@ -43,7 +43,7 @@ test("data preloads match how modules fetch them, so the browser reuses the down
 });
 
 test("average scores shrink each mean toward the 基础 MMR prediction with 10 virtual games", async () => {
-  const { averageScores } = await import("../site/stats-core.js?v=31");
+  const { averageScores } = await import("../site/stats-core.js?v=32");
   const mmr = { 1: 6000, 2: 4000 };
   const games = [{ accountId: 1, score: 80 }, { accountId: 1, score: 60 }, { accountId: 2, score: 40 }, { accountId: 2, score: 60 },
     { accountId: 3, score: null }];

@@ -1,7 +1,7 @@
 // Data, scoring and components shared by the stats list, match and player pages.
 
 import { estimateImp } from "./imp-model.js?v=4";
-import { POSITION_NAMES, positionProfile, rateLeague } from "./matchmaker-model.js?v=12";
+import { inactivePlayers, POSITION_NAMES, positionProfile, rateLeague } from "./matchmaker-model.js?v=13";
 import { loadPlayerAliases, loadSharedMmr } from "./shared-mmr.js?v=4";
 
 const DAY_SECONDS = 86400;
@@ -19,8 +19,10 @@ const state = {
   sort: {},
   // Each league player's rating per position from recent public games (site/data/position-stats.json).
   ladder: new Map(),
-  // Every league player, including those added before their first league match.
+  // Every league player, including those added before their first league match, except inactive ones.
   roster: [],
+  // Players marked inactive (site/data/inactive_players.json): their games still count, but they are not listed.
+  inactive: new Set(),
   // Each player's recent public games (site/data/position-stats.json), independent of the time range.
   publicStats: {},
   // Each page sets this so sortable tables can redraw it.
@@ -61,8 +63,11 @@ const heroLabel = (id) => el("span", { class: "icon-label" }, heroIcon(id), hero
 const itemLabel = (key) => el("span", { class: "icon-label" }, itemIcon(key), item(key).name);
 const matchHref = (id) => `./match.html?id=${id}`;
 const playerHref = (id, range = null) => `./player.html?${new URLSearchParams({ id, ...(range || {}) })}`;
+const isListed = (id) => Boolean(id) && !state.inactive.has(id);
+// An inactive player's name stays in match scoreboards, without a link to the hidden player page.
 const playerLink = (id) =>
-  id ? el("a", { href: playerHref(id), class: "player-link" }, playerName(id)) : "匿名";
+  !id ? "匿名" : isListed(id) ? el("a", { href: playerHref(id), class: "player-link" }, playerName(id))
+    : el("span", { class: "player-link" }, playerName(id));
 
 function formatDate(seconds) {
   return new Intl.DateTimeFormat("zh-CN", {
@@ -819,10 +824,11 @@ async function loadData() {
   state.names = { ...steamNames, ...(latestAliases ?? aliases) };
   state.matches = summaries.matches || [];
   state.publicStats = positionStats?.players || {};
+  state.inactive = inactivePlayers(league);
   state.roster = [...new Set([
     ...(league.player_groups?.core || []), ...(league.roster_additions || []),
     ...state.matches.flatMap((match) => match.players.map((player) => player.account_id)),
-  ])].filter((accountId) => Number.isSafeInteger(accountId) && accountId > 0);
+  ])].filter((accountId) => Number.isSafeInteger(accountId) && accountId > 0 && !state.inactive.has(accountId));
   for (const match of state.matches) {
     for (const player of match.players) {
       const fixed = positions[match.match_id]?.[player.slot];
@@ -893,7 +899,7 @@ function bindRange(onChange, initial = {}) {
 export {
   DAY_SECONDS, MIN_RATE_GAMES, DIMENSIONS, LANE_ROLES, LANE_TEXT, IMP_TIP, TITLES,
   state, el, hero, item, playerName, isRadiant, won, minutes, picture, heroIcon, itemIcon, heroLabel, itemLabel,
-  matchHref, playerHref, playerLink, formatDate, formatDuration, dateInput, record, rate, smoothed, percent, average,
+  matchHref, playerHref, playerLink, isListed, formatDate, formatDuration, dateInput, record, rate, smoothed, percent, average,
   kda, sortableTable, section, methodLink, averageScores, statCard, visibleMatches, playerRow, teamPanel, meanOf, isMvp, scoreText, scoreTip, impText, gradeBadge, comebackTag, estimateTag,
   gradeOf, titleChip, titleChips, averageDims, radar, mvpBadge, winText, laneSummary, averageOf, rounded, positionChart,
   dimensionBars, gamesOf, playerSummary, publicHeroPool, loadData, rangeParams, bindRange,

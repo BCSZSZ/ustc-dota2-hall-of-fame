@@ -1,7 +1,7 @@
 import {
   attachPositionRatings, buildLeagueRoster, calibrateModel, describeMedals, findBalancedTeams,
   POSITION_MIN_GAMES, POSITION_NAMES, positionProfile, suggestPickOrder,
-} from "./matchmaker-model.js?v=12";
+} from "./matchmaker-model.js?v=13";
 import { loadSharedMmr } from "./shared-mmr.js?v=4";
 
 const form = document.querySelector("#draftForm");
@@ -426,7 +426,7 @@ function renderRoster(sharedStatus) {
   renderCalibration();
   const named = { ...snapshot, player_names: { ...snapshot.player_names, ...sharedState?.aliases } };
   roster = attachPositionRatings(buildLeagueRoster(named, sharedState?.ratings, calibration.applied)
-    .filter((player) => Number.isFinite(player.rating)), positionStats?.players)
+    .filter((player) => Number.isFinite(player.rating) && !player.inactive), positionStats?.players)
     .sort((left, right) => left.name.localeCompare(right.name, "zh-CN") || left.accountId - right.accountId);
   playersById = new Map(roster.map((player) => [player.accountId, player]));
   for (const id of selected) {

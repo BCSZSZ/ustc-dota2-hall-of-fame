@@ -395,7 +395,9 @@ def refresh(*, site: Path, http: httpx.Client, now: datetime) -> dict[str, int]:
         payload = {"generated_at_utc": _iso(now), "names": names, "icons": icons, "missing_icons": missing}
         _write(data_dir / "names.json", payload)
     league = _read(site / "data" / "league.json")
-    roster = set(_read(data_dir / "matches.json").get("roster", []))
+    # Inactive players (site/data/inactive_players.json via league.json) count like teammates outside the roster:
+    # their games are still collected in runs/, only their own rows and records leave the page.
+    roster = set(_read(data_dir / "matches.json").get("roster", [])) - set(league.get("inactive_players", []))
     stats = build_stats(runs=runs, roster=roster, names=league.get("player_names", {}), now=now)
     # Rewritten only when something besides the time changed, so a run without new games commits nothing.
     before = _read(data_dir / "stats.json")

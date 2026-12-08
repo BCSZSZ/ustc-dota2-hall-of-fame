@@ -4,8 +4,8 @@
 
 import { loadDeaths } from "./deaths.js?v=9";
 import {
-  el, isRadiant, meanOf, methodLink, playerLink, playerName, rate, record, scoreText, section, smoothed, sortableTable, state, statCard,
-} from "./stats-core.js?v=31";
+  el, isListed, isRadiant, meanOf, methodLink, playerLink, playerName, rate, record, scoreText, section, smoothed, sortableTable, state, statCard,
+} from "./stats-core.js?v=32";
 
 // Best teammate and toughest opponent need this many games together.
 const MIN_GAMES = 3;
@@ -52,7 +52,7 @@ function peerRows(games) {
       if (killer?.account_id) rowOf(killer.account_id).killedBy += 1;
     }
   }
-  return [...rows.values()];
+  return [...rows.values()].filter((row) => isListed(row.accountId));
 }
 
 function highlights(rows) {

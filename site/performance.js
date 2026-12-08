@@ -6,7 +6,7 @@ import { loadDeaths } from "./deaths.js?v=9";
 import {
   LANE_TEXT, averageDims, el, gradeBadge, hero, heroIcon, heroLabel, impText, isMvp, isRadiant, item, itemIcon, methodLink,
   minutes, mvpBadge, picture, playerLink, radar, scoreText, scoreTip, state, titleChips, won,
-} from "./stats-core.js?v=31";
+} from "./stats-core.js?v=32";
 
 // OpenDota's percentile of this game among recent games on the same hero (match_details.py BENCHMARKS).
 const BENCHMARKS = [

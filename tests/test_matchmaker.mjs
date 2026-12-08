@@ -82,6 +82,7 @@ test("seeds Elo with manual, medal, and medal-median baselines and applies each 
     leaderboardRank: null,
     ratingSource: "manual",
     rating: 2400 + (1 / 37) * ((2400 + delta) - 2400),
+    inactive: false,
   });
   assert.equal(roster.get(shepherd).baseRating, 6000);
   assert.equal(roster.get(shepherd).ratingSource, "medal");
@@ -99,6 +100,7 @@ test("seeds Elo with manual, medal, and medal-median baselines and applies each 
     leaderboardRank: null,
     ratingSource: "median",
     rating: 5520 + (1 / 37) * ((5520 + delta) - 5520),
+    inactive: false,
   });
   for (const [id, player] of roster) {
     assert.ok(Math.abs(player.inhouseRating - player.baseRating - (radiant.has(id) ? delta : -delta)) < 1e-10);
@@ -121,6 +123,17 @@ test("lists roster additions with no games and their medal as the rating", () =>
   assert.equal(added.inhouseWeight, 0);
   assert.equal(added.rating, added.baseRating);
   assert.equal(roster.get(1).games, 1);
+});
+
+test("marks inactive players without changing anyone's rating", () => {
+  const snapshot = { matches: [match(1, 100, true)], opendota_rank_tiers: { 1: 75, 2: 75 } };
+  const before = playersById(snapshot, {});
+  const after = playersById({ ...snapshot, inactive_players: [2, 0, -1] }, {});
+  assert.equal(after.size, before.size);
+  for (const [id, player] of after) {
+    assert.equal(player.inactive, id === 2);
+    assert.equal(player.rating, before.get(id).rating);
+  }
 });
 
 test("uses the manual median only when no roster member has a public medal", () => {
@@ -204,6 +217,7 @@ test("discovers visible players in anonymous matches and ignores ratings from th
     leaderboardRank: null,
     ratingSource: "unavailable",
     rating: null,
+    inactive: false,
   });
 });
 
