@@ -1,0 +1,76 @@
+from datetime import UTC, datetime
+
+from rpg_stats import affix_name, build_names, build_stats, read_localization, scores, used_keys
+
+NOW = datetime(2026, 12, 8, 6, tzinfo=UTC)
+LOCALIZATION = """
+    "DOTA_DarkCarnivalGameMode_AscensionName_2"  "宫廷小丑"
+    "DOTA_DarkCarnivalGameMode_AscensionName_Infinite"  "疯魔：{d:ascension_level}"
+    "DarkCarnival_PostGame_Accolade_least_deaths"  "最少死亡"
+    "DarkCarnival_ItemRarity_Eldritch"  "邪异"
+    "DarkCarnival_Eldritch_eldritch_strength_Description"  "失去{d:MODIFIER_PROPERTY_STATS_STRENGTH_BONUS}点力量。"
+    "DOTA_Tooltip_ability_axe_culling_blade_dc"  "淘汰之刃"
+    "DOTA_Tooltip_ability_axe_culling_blade_dc_Description"  "..."
+    "DOTA_Tooltip_ability_axe_culling_blade_dc_damage"  "伤害："
+    "DOTA_Tooltip_ability_axe_culling_blade_dc_speed_bonus_speed"  "速度提升"
+    "DOTA_Tooltip_ability_item_dark_carnival_relic_admirals_cutlass"  "统帅的弯刀"
+    "DOTA_Tooltip_ability_item_dark_carnival_relic_admirals_cutlass_Description"  "..."
+    "DOTA_Tooltip_ability_item_dark_carnival_relic_admirals_cutlass_cleave_damage"  "%分裂伤害："
+    "DOTA_Tooltip_Ability_npc_dota_boss_cogliacci:n"  "木偶王"
+"""
+
+
+def player(account_ids=None, **numbers):
+    base = {"hero_damage": 100, "unit_damage": 0, "boss_damage": 50, "creep_kills": 10, "captain_kills": 0,
+            "elite_kills": 0, "healing": 0, "deaths": 1, "damage_taken": 500, "item_list": [], "ability_list": [],
+            "boss_damage_list": [{"unit": "npc_dota_boss_cogliacci", "damage": 50}]}
+    return {**base, **numbers}
+
+
+def summary(level=2, won=True, rounds=14, **players):
+    return {"ascension_level": level, "won_game": won, "rounds_played": rounds, "game_time": 1500,
+            "round_list": [{"encounter_name": "boss_cogliacci", "stars_earned": 3}],
+            "accolade_list": [{"player_id": 0, "accolade": "least_deaths"}],
+            "player_list": players or {str(index): player() for index in range(4)}}
+
+
+def test_an_even_split_scores_100_and_difficulty_and_a_loss_change_the_score() -> None:
+    assert scores(summary(level=0)) == {str(index): (100.0, 100.0) for index in range(4)}
+    assert scores(summary(level=2))["0"] == (100.0, 150.0)
+    assert scores(summary(level=0, won=False, rounds=8))["0"] == (100.0, 75.0)
+    carry = scores(summary(level=0, **{"0": player(hero_damage=700, boss_damage=350), **{str(i): player() for i in (1, 2, 3)}}))
+    assert carry["0"][0] > 100 > carry["1"][0]
+
+
+def test_enchantments_are_named_from_their_ability_or_souvenir_and_the_value_they_raise() -> None:
+    table = read_localization([LOCALIZATION])
+    assert affix_name(table, "item_dark_carnival_affix_axe_culling_blade_dc_damage") == "淘汰之刃 · 伤害"
+    assert affix_name(table, "item_dark_carnival_affix_axe_culling_blade_dc_speed_bonus_speed") == "淘汰之刃 · 速度提升"
+    assert affix_name(table, "item_dark_carnival_affix_axe_culling_blade_level") == "淘汰之刃 · 等级"
+    assert affix_name(table, "item_dark_carnival_affix_relic_admirals_cutlass_damage_cleave") == "统帅的弯刀 · 分裂伤害"
+    assert affix_name(table, "item_dark_carnival_affix_eldritch_strength") == "邪异 · 失去力量"
+
+
+def test_names_cover_every_key_and_fall_back_to_a_readable_id() -> None:
+    run = {"summary": {**summary(level=6), "player_list": {"0": player(item_list=[
+        {"name": "item_dc_mystery", "affix_list": [{"name": "item_dark_carnival_affix_axe_culling_blade_dc_damage"}]}])}}}
+    names = build_names(read_localization([LOCALIZATION]), used_keys([run]))
+    assert names["level"] == {"6": "疯魔：2"}
+    assert names["boss"] == {"npc_dota_boss_cogliacci": "木偶王"}
+    assert names["accolade"] == {"least_deaths": "最少死亡"}
+    assert names["item"] == {"item_dc_mystery": "mystery"}
+    assert names["affix"] == {"item_dark_carnival_affix_axe_culling_blade_dc_damage": "淘汰之刃 · 伤害"}
+
+
+def test_only_league_players_get_rows_but_strangers_count_in_the_team_shares() -> None:
+    players = {"0": {"account_id": 1, "hero_id": 2}, "1": {"account_id": 99, "hero_id": 3},
+               "2": {"account_id": None, "hero_id": 4}, "3": {"account_id": 98, "hero_id": 5}}
+    runs = [{"match_id": 7, "start_time": 100, "players": players,
+             "summary": summary(**{"0": player(), "1": player(hero_damage=900, boss_damage=900), "2": player(), "3": player()})},
+            {"match_id": 8, "start_time": 200, "players": {"0": {"account_id": 99, "hero_id": 3}}, "summary": summary()}]
+    stats = build_stats(runs=runs, roster={1, 2}, names={"1": "甲"}, now=NOW)
+    assert [run["m"] for run in stats["runs"]] == [7]
+    assert stats["runs"][0]["team"] == [[1, 2], [None, 3], [None, 4], [None, 5]]
+    assert [(row["a"], row["h"], row["titles"], row["final"]) for row in stats["rows"]] == [(1, 2, ["least_deaths"], 50)]
+    assert stats["rows"][0]["perf"] < 100
+    assert stats["players"] == {"1": "甲", "2": "2"}

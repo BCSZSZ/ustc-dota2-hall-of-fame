@@ -116,7 +116,7 @@ def download(http: httpx.Client, url: str, replay_dir: Path, match_id: int) -> P
         partial.unlink(missing_ok=True)
 
 
-def gh_uploader(repo: str = REPO) -> Uploader:
+def gh_uploader(repo: str = REPO, notes: str = "League replays archived by the collector; see site/data/replays.json.") -> Uploader:
     """Upload with the gh CLI, creating the year's Release the first time it is needed."""
     ready: set[str] = set()
 
@@ -127,7 +127,7 @@ def gh_uploader(repo: str = REPO) -> Uploader:
                 subprocess.run(
                     ["gh", "release", "create", tag, "-R", repo, "--target", "main", "--latest=false",
                      "--title", f"Replays {tag.removeprefix('replays-')}",
-                     "--notes", "League replays archived by the collector; see site/data/replays.json."],
+                     "--notes", notes],
                     check=True, capture_output=True,
                 )
             ready.add(tag)

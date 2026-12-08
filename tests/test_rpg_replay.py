@@ -1,0 +1,84 @@
+import bz2
+import struct
+from pathlib import Path
+
+from rpg_replay import extract_summary
+
+
+def varint(value: int) -> bytes:
+    out = bytearray()
+    while value >= 0x80:
+        out.append(value & 0x7F | 0x80)
+        value >>= 7
+    return bytes(out + bytes([value]))
+
+
+def field(number: int, payload: bytes | int) -> bytes:
+    if isinstance(payload, int):
+        return varint(number << 3) + varint(payload)
+    return varint(number << 3 | 2) + varint(len(payload)) + payload
+
+
+def kv_table(name: str, items: dict) -> bytes:
+    out = b"\x00" + name.encode() + b"\0"
+    for key, value in items.items():
+        if isinstance(value, dict):
+            out += kv_table(key, value)
+        elif isinstance(value, str):
+            out += b"\x01" + key.encode() + b"\0" + value.encode() + b"\0"
+        else:
+            out += b"\x02" + key.encode() + b"\0" + struct.pack("<i", value)
+    return out + b"\x08"
+
+
+class BitWriter:
+    def __init__(self) -> None:
+        self.value = self.size = 0
+
+    def write(self, value: int, count: int) -> None:
+        self.value |= value << self.size
+        self.size += count
+
+    def message(self, kind: int, body: bytes) -> None:
+        # ubitvar: 4 low bits plus a 2-bit width tag, then the rest (8 more bits here).
+        self.write((kind & 15) | 0x20, 6)
+        self.write(kind >> 4, 8)
+        for byte in varint(len(body)) + body:
+            self.write(byte, 8)
+
+    def bytes(self) -> bytes:
+        return self.value.to_bytes((self.size + 7) // 8 + 1, "little")
+
+
+SUMMARY = {"won_game": 1, "ascension_level": 2,
+           "round_list": {"1": {"encounter_name": "combat_1_cosmic_horrors", "stars_earned": 3}},
+           "player_list": {"0": {"boss_damage": 135036, "item_list": {"1": {"name": "item_cyclone", "souvenir": 0}}}},
+           "accolade_list": {"1": {"accolade": "most_boss_damage", "player_id": 0}}}
+
+
+def fake_replay(path: Path, summary: dict | None = SUMMARY) -> Path:
+    """A bzip2 demo whose one packet holds a chat-like message (type 40) and, at a misaligned bit offset, the summary."""
+    bits = BitWriter()
+    bits.message(40, b"\x0a\x03abc")
+    if summary is not None:
+        blob = b"VBKV\0\0\0\0" + kv_table("dark_carnival_event_metadata", summary) + b"\x08"
+        bits.message(557, field(1, 3) + field(2, 9126160845) + field(3, field(5, blob)))
+    packet = field(3, bits.bytes())
+    demo = b"PBDEMS2\0" + b"\0" * 8 + varint(7) + varint(100) + varint(len(packet)) + packet + varint(0) + varint(0) + varint(0)
+    path.write_bytes(bz2.compress(demo))
+    return path
+
+
+def test_summary_is_read_from_the_end_of_game_message_with_lists_as_arrays(tmp_path: Path) -> None:
+    summary = extract_summary(fake_replay(tmp_path / "1.dem.bz2"))
+    assert summary == {
+        "won_game": 1, "ascension_level": 2,
+        "round_list": [{"encounter_name": "combat_1_cosmic_horrors", "stars_earned": 3}],
+        "accolade_list": [{"accolade": "most_boss_damage", "player_id": 0}],
+        # Player IDs start at 0, so the player table stays keyed by ID while its own lists become arrays.
+        "player_list": {"0": {"boss_damage": 135036, "item_list": [{"name": "item_cyclone", "souvenir": 0}]}},
+    }
+
+
+def test_replay_without_the_summary_gives_none(tmp_path: Path) -> None:
+    assert extract_summary(fake_replay(tmp_path / "2.dem.bz2", summary=None)) is None
