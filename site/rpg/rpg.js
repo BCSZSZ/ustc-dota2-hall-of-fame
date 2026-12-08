@@ -1,6 +1,6 @@
 // 迷乱奇境英雄榜: records, boards and build rates computed from data/stats.json (see rpg_stats.py).
 import {
-  FINAL_BOSS, clock, data, day, el, fmt, heroIcon, heroName, heroSrc, icon, isEldritchCost, levelClass, levelName,
+  FINAL_BOSS, clock, data, dateTime, day, el, fmt, heroIcon, heroName, heroSrc, icon, isEldritchCost, levelClass, levelName,
   loadData, name, pct, playerName, runHref,
 } from "./rpg-core.js?v=1";
 
@@ -8,8 +8,8 @@ const { stats } = await loadData(() => render());
 const TOP = 20; // rows a rate list shows before 展开全部
 const runsById = new Map(stats.runs.map((run) => [run.m, run]));
 const levels = [...new Set(stats.runs.map((run) => run.lvl))].sort((a, b) => a - b);
-const TABS = ["records", "clears", "players", "heroes", "builds", "rooms"];
-const state = { tab: "records", level: null, wonOnly: false, buildHero: "" };
+const TABS = ["records", "matches", "clears", "players", "heroes", "builds", "rooms"];
+const state = { tab: "records", level: null, wonOnly: false, buildHero: "", player: "", shown: 50 };
 const kills = (row) => row.ck + row.cap + row.eli;
 const resultText = (run) => (run.won ? "通关" : `止步第 ${run.rounds} 关`);
 
@@ -440,9 +440,70 @@ function renderRooms(view) {
     el("div", { class: "room-grid" }, sorted.filter(([room]) => room.startsWith("bonus_")).map(card)));
 }
 
+// ---------- 对局一览 ----------
+
+const PAGE = 50;
+// Games whose replay is not read yet: in matches.json without a summary. Loaded only for this tab.
+let waiting = null;
+
+function renderMatches(view) {
+  view.append(heading("ALL RUNS", "对局一览", "所有已读出结算的对局，新的在前；点一行看那一局的完整结算。"));
+  if (waiting == null) {
+    waiting = 0;
+    fetch("./data/matches.json").then((response) => response.json()).then((index) => {
+      waiting = index.matches.filter((row) => !row.summary).length;
+      if (state.tab === "matches" && waiting) render();
+    }).catch(() => {});
+  }
+  if (waiting) view.append(el("p", { class: "caption waiting-note" }, `另有 ${waiting} 局还在等录像，读出结算后会出现在这里。`));
+
+  const roster = [...groupBy(stats.rows, (row) => row.a)].sort((a, b) => b[1].length - a[1].length);
+  view.append(el("div", { class: "filters build-filter" }, el("label", {}, "选手 ", el("select", {
+    onchange: (event) => {
+      state.player = event.target.value;
+      state.shown = PAGE;
+      render();
+    },
+  }, el("option", { value: "" }, "全部选手"),
+  roster.map(([account, rows]) => el("option", { value: account, selected: String(account) === state.player }, `${playerName(account)}（${rows.length} 局）`))))));
+
+  const runs = visibleRuns()
+    .filter((run) => !state.player || run.team.some(([account]) => String(account) === state.player))
+    .sort((a, b) => b.t - a.t);
+  if (!runs.length) return view.append(empty());
+
+  const stars = (run) => run.rooms.reduce((sum, [, count]) => sum + Math.max(count, 0), 0);
+  const member = ([account, hero, score]) => el("span", {
+    class: `member ${account == null ? "" : "roster"}`,
+    title: `${account == null ? "路人" : playerName(account)} · ${heroName(hero)} · 最夯分 ${score.toFixed(1)}`,
+  }, heroIcon(hero), account == null ? "路人" : playerName(account));
+  view.append(el("div", { class: "table-wrap" }, el("table", { class: "match-list" },
+    el("thead", {}, el("tr", {}, ["时间", "难度", "结果", "星星", "用时", "队伍", "最夯分", ""].map((label) => el("th", { class: label === "队伍" ? "team-td" : null }, label)))),
+    el("tbody", {}, runs.slice(0, state.shown).map((run) => {
+      const top = Math.max(...run.team.filter(([account]) => account != null).map(([, , score]) => score));
+      return el("tr", { class: "match-row", onclick: (event) => {
+        if (!event.target.closest("a")) location.href = runHref(run.m);
+      } },
+      el("td", {}, dateTime(run.t)),
+      el("td", {}, el("span", { class: "level-tag" }, levelName(run.lvl))),
+      el("td", { class: run.won ? "won" : "lost" }, resultText(run)),
+      el("td", {}, `★ ${stars(run)}`),
+      el("td", {}, clock(run.time)),
+      el("td", { class: "team-td" }, el("div", { class: "team-cell" }, [...run.team].sort((a, b) => (a[0] == null) - (b[0] == null)).map(member))),
+      el("td", {}, top.toFixed(1)),
+      el("td", {}, el("a", { class: "detail-link", href: runHref(run.m) }, "对局详情 →")));
+    })))));
+  if (runs.length > state.shown) {
+    view.append(el("button", { class: "more", type: "button", onclick: () => {
+      state.shown += PAGE;
+      render();
+    } }, `再显示 ${Math.min(PAGE, runs.length - state.shown)} 局（共 ${runs.length} 局）`));
+  }
+}
+
 // ---------- page ----------
 
-const VIEWS = { records: renderRecords, clears: renderClears, players: renderPlayers, heroes: renderHeroes, builds: renderBuilds, rooms: renderRooms };
+const VIEWS = { records: renderRecords, matches: renderMatches, clears: renderClears, players: renderPlayers, heroes: renderHeroes, builds: renderBuilds, rooms: renderRooms };
 const view = document.getElementById("view");
 
 function render() {

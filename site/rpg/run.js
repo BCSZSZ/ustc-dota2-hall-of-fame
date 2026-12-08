@@ -63,23 +63,23 @@ function teamTable(slots, summary) {
     ["伤害", (slot) => slot.player.hero_damage ?? 0],
     ["召唤物伤害", (slot) => slot.player.unit_damage ?? 0],
     ["首领伤害", (slot) => slot.player.boss_damage ?? 0],
+    // each boss, indented under the total
+    ...bosses.map((unit) => [name("boss", unit), (slot) => bossDamage(slot, unit), null, { boss: unit }]),
     ["承受伤害", (slot) => slot.player.damage_taken ?? 0],
     ["治疗", (slot) => slot.player.healing ?? 0],
     ["击杀", (slot) => kills(slot.player), null, { detail: (slot) => `小兵 ${fmt(slot.player.creep_kills)} · 队长 ${fmt(slot.player.captain_kills)} · 精英 ${fmt(slot.player.elite_kills)}` }],
     ["死亡", (slot) => slot.player.deaths ?? 0, null, { lowBest: true }],
-    ...bosses.map((unit) => [name("boss", unit), (slot) => bossDamage(slot, unit), null, { boss: unit }]),
   ];
   return el("div", { class: "table-wrap team-table" }, el("table", {},
     el("thead", {}, el("tr", {}, el("th", {}, ""), slots.map((slot) => el("th", { class: slot.account ? "" : "stranger" },
       el("img", { class: "team-portrait", src: heroSrc(slot.hero), alt: "" }),
       el("span", { class: "team-name" }, slot.account ? playerName(slot.account) : "路人"),
       el("span", { class: "dim" }, heroName(slot.hero)))))),
-    el("tbody", {}, rows.map(([label, value, show, options = {}], index) => {
+    el("tbody", {}, rows.map(([label, value, show, options = {}]) => {
       const values = slots.map(value);
       const total = values.reduce((sum, item) => sum + item, 0);
       const top = options.lowBest ? Math.min(...values) : Math.max(...values);
-      const first = index === 0 || (options.boss && options.boss === bosses[0]);
-      return el("tr", { class: [options.boss && "boss-row", first && options.boss && "group-start"].filter(Boolean).join(" ") },
+      return el("tr", { class: options.boss ? "boss-row" : null },
         el("th", { scope: "row", title: options.title ?? null },
           options.boss ? icon("boss", options.boss, { class: "row-icon" }) : null, label),
         slots.map((slot, slotIndex) => {

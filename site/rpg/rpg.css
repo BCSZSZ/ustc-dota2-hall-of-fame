@@ -375,8 +375,20 @@ h3::before {
 
 .record-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
+}
+
+@media (max-width: 1000px) {
+  .record-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .record-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .record-card {
@@ -443,6 +455,12 @@ a.record-card {
   text-overflow: ellipsis;
 }
 
+/* names and notes wrap rather than being cut */
+.record-who,
+.record-card small {
+  white-space: normal;
+}
+
 .record-who {
   font-weight: 700;
 }
@@ -473,6 +491,44 @@ a.record-card {
   right: 8px;
   color: var(--gold-500);
   font-size: 0.75rem;
+}
+
+/* ---------- 对局一览 ---------- */
+
+.waiting-note {
+  margin: -8px 0 12px;
+}
+
+.match-row {
+  cursor: pointer;
+}
+
+.match-list .team-td {
+  text-align: left;
+}
+
+.team-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.member {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.member.roster {
+  color: var(--gold-300);
+  font-weight: 700;
+}
+
+.member .hero-icon {
+  width: 34px;
+  height: 19px;
 }
 
 /* ---------- tables ---------- */
@@ -1057,8 +1113,19 @@ tr.detail-row > td {
   font-size: 0.72rem;
 }
 
-.team-table tr.group-start > * {
-  border-top: 2px solid var(--line);
+/* each boss's damage, indented under 首领伤害 */
+.team-table tr.boss-row th {
+  padding-left: 26px;
+  font-size: 0.82rem;
+}
+
+.team-table tr.boss-row td {
+  font-size: 0.86rem;
+}
+
+.team-table tr.boss-row .row-icon {
+  width: 18px;
+  height: 18px;
 }
 
 .row-icon {
