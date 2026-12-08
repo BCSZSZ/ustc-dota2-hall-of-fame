@@ -1,5 +1,5 @@
 """迷乱奇境英雄榜: the league roster's games of the 迷乱奇境 (Midway of Madness) event mode, kept apart from the
-league data in site/rpg/data. Run every 10 minutes by .github/workflows/rpg.yml.
+league data in site/rpg/data. Run every 5 minutes by .github/workflows/rpg.yml.
 
 OpenDota lists these games as game_mode 19 (event) in lobby_type 12. game_mode 19 also covers every earlier event
 (Siltbreaker, Aghanim's Labyrinth, Diretide ...), and the roster's last such game before this one was in 2023-01, so
@@ -9,9 +9,10 @@ OpenDota's numbers for this mode are thin (no difficulty, boss damage, damage ta
 so the run's results come from the replay's end-of-game summary (rpg_replay.py). Only the replay URL needs
 OpenDota: it appears after a parse request, usually within seconds.
 
-OpenDota calls are kept low: Steam's player summaries (one call for the whole roster) say who is in Dota now,
-and only those players, and players who left Dota in the last ONLINE_GRACE, have their match lists checked.
-Everyone is checked every SWEEP_EVERY, and on every run when STEAM_API_KEY is missing or Steam fails.
+New games are found with Steam's match history (free; one call per player), which listed every one of the 336
+event games OpenDota had for the roster on 2026-12-08 and newer ones before OpenDota did. OpenDota is called only
+for the new games. OpenDota's player lists are checked too, as the cross-check, once every SWEEP_EVERY, or every
+SWEEP_WITHOUT_STEAM when STEAM_API_KEY is missing or Steam fails.
 Replays are kept as weekly GitHub Release assets for KEEP_REPLAYS, then deleted.
 STRATZ is not used yet: its coverage of this mode has not been checked.
 """
@@ -31,7 +32,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from dotenv import load_dotenv
 
-from collector import STEAM_ACCOUNT_ID_OFFSET, LeagueCollectionError, OpenDotaLeagueClient, _known_account_ids
+from collector import LeagueCollectionError, OpenDotaLeagueClient, _known_account_ids
 from match_details import GIVE_UP_AFTER, _iso, _read, _write, schedule_retry
 from replays import REPO, Uploader, download, gh_uploader, plan_downloads, read_manifest, record_archives
 from rpg_replay import REPLAY_ERRORS, extract_summary
@@ -41,19 +42,17 @@ GAME_MODE = 19
 LOBBY_TYPE = 12
 # The mode launched on 2026-12-03 (Asia); this leaves a day of margin.
 EVENT_START = datetime(2026, 12, 2, tzinfo=UTC)
-DOTA_APP_ID = "570"
-SWEEP_EVERY = timedelta(hours=3)
-# A finished match reaches OpenDota a few minutes after the game; keep checking a player this long after leaving Dota.
-ONLINE_GRACE = timedelta(minutes=30)
+SWEEP_EVERY = timedelta(hours=24)
+SWEEP_WITHOUT_STEAM = timedelta(hours=1)
 KEEP_REPLAYS = timedelta(days=7)
 # Seconds between a parse request and the replay URL check in the same run.
 URL_WAIT_SECONDS = 20
-STEAM_SUMMARIES = "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/"
+STEAM_HISTORY = "https://api.steampowered.com/IDOTA2Match_570/GetMatchHistory/v1/"
 LEAGUE = Path("site/data/league.json")
 DATA_DIR = Path("site/rpg/data")
 REPLAY_DIR = Path("replays/rpg")
-# Who Steam showed in Dota and when everyone was last checked: kept in the Actions cache, not in git, so a run
-# without new games commits nothing.
+# When OpenDota's player lists were last checked: kept in the Actions cache, not in git, so a run without new games
+# commits nothing.
 STEAM_STATE = REPLAY_DIR / "steam-state.json"
 MATCH_FIELDS = ("match_id", "start_time", "duration", "pre_game_duration", "cluster", "human_players", "patch",
                 "replay_url")
@@ -76,31 +75,32 @@ def roster(league_path: Path = LEAGUE) -> list[int]:
     return _known_account_ids(_read(league_path).get("matches", []))
 
 
-def in_dota(http: httpx.Client, key: str, accounts: Iterable[int]) -> set[int] | None:
-    """Roster players whose Steam status shows Dota 2 now, or None when Steam does not answer. Private profiles and
-    invisible players never show a game; the periodic sweep covers them."""
-    ids = ",".join(str(account + STEAM_ACCOUNT_ID_OFFSET) for account in accounts)
-    try:
-        response = http.get(STEAM_SUMMARIES, params={"key": key, "steamids": ids})
-        response.raise_for_status()
-        players = response.json()["response"]["players"]
-    except (httpx.HTTPError, ValueError, KeyError) as error:
-        print(f"Steam: player summaries failed ({error}); checking everyone")
-        return None
-    return {int(player["steamid"]) - STEAM_ACCOUNT_ID_OFFSET for player in players if player.get("gameid") == DOTA_APP_ID}
+def steam_matches(http: httpx.Client, key: str, accounts: Iterable[int]) -> set[int] | None:
+    """The roster's event games in Steam's match history, or None when Steam does not answer for someone.
+    Private profiles answer with no games; the OpenDota sweep covers them."""
+    found: set[int] = set()
+    for account in accounts:
+        try:
+            response = http.get(STEAM_HISTORY, params={"key": key, "account_id": account, "game_mode": GAME_MODE,
+                                                       "matches_requested": 100})
+            response.raise_for_status()
+            rows = response.json()["result"].get("matches", [])
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError) as error:
+            print(f"Steam: match history of {account} failed ({type(error).__name__})")
+            return None
+        found.update(row["match_id"] for row in rows
+                     if row.get("lobby_type") == LOBBY_TYPE and (row.get("start_time") or 0) >= EVENT_START.timestamp())
+    return found
 
 
-def players_to_check(*, accounts: list[int], online: set[int] | None, state: dict[str, Any], now: datetime) -> list[int]:
-    """Everyone when the sweep is due or Steam gave nothing; otherwise players in Dota now or within the grace."""
-    seen = state.setdefault("in_dota_utc", {})
-    for account in online or ():
-        seen[str(account)] = _iso(now)
+def players_to_check(*, accounts: list[int], steam_ok: bool, state: dict[str, Any], now: datetime) -> list[int]:
+    """Whose OpenDota lists to check: everyone once the sweep is due, which is sooner when Steam gave nothing."""
     last_sweep = state.get("last_sweep_utc")
-    if online is None or last_sweep is None or now - datetime.fromisoformat(last_sweep) >= SWEEP_EVERY:
+    every = SWEEP_EVERY if steam_ok else SWEEP_WITHOUT_STEAM
+    if last_sweep is None or now - datetime.fromisoformat(last_sweep) >= every:
         state["last_sweep_utc"] = _iso(now)
         return accounts
-    return [account for account in accounts
-            if str(account) in seen and now - datetime.fromisoformat(seen[str(account)]) <= ONLINE_GRACE]
+    return []
 
 
 def list_matches(get_json: Any, account: int, now: datetime) -> list[int]:
@@ -144,20 +144,22 @@ def _fetch(client: Any, match_id: int, error_type: type[Exception]) -> dict[str,
     return raw if isinstance(raw, dict) and raw.get("players") else None
 
 
-def collect(*, data_dir: Path, steam_state: Path, accounts: Iterable[int], online: set[int] | None, client: Any,
+def collect(*, data_dir: Path, steam_state: Path, accounts: Iterable[int], steam: set[int] | None, client: Any,
             now: datetime, error_type: type[Exception] = Exception,
             sleep: Callable[[float], None] = time.sleep) -> dict[str, int]:
-    """Add the checked players' new event matches and get each one's replay URL; write matches/{id}.json, the
-    matches.json index, pending.json ("matches": waiting for a replay URL) and the Steam check state."""
+    """Add the new event matches (Steam's, plus the checked players' OpenDota lists) and get each one's replay URL;
+    write matches/{id}.json, the matches.json index, pending.json ("matches": waiting for a replay URL) and the
+    sweep state."""
     accounts = sorted(set(accounts))
     previous = _read(data_dir / "matches.json")
     index = {row["match_id"]: row for row in previous.get("matches", [])}
     state = _read(data_dir / "pending.json")
     queue: dict[str, dict[str, Any]] = state.get("matches", {})
-    steam = _read(steam_state)
-    checked = players_to_check(accounts=accounts, online=online, state=steam, now=now)
-    _write(steam_state, steam)
-    listed: set[int] = set()
+    sweep = _read(steam_state)
+    sweep.pop("in_dota_utc", None)  # from the earlier online check
+    checked = players_to_check(accounts=accounts, steam_ok=steam is not None, state=sweep, now=now)
+    _write(steam_state, sweep)
+    listed: set[int] = set(steam or ())
     failed = 0
     for account in checked:
         try:
@@ -182,7 +184,8 @@ def collect(*, data_dir: Path, steam_state: Path, accounts: Iterable[int], onlin
         fetched += 1
         return bool(raw.get("replay_url"))
 
-    for match_id in sorted((listed - index.keys()) | due):
+    # A queued match waits for its next check even while Steam keeps listing it.
+    for match_id in sorted((listed - index.keys() - {int(key) for key in queue}) | due):
         if store(match_id, _fetch(client, match_id, error_type)):
             queue.pop(str(match_id), None)
             continue
@@ -380,10 +383,11 @@ def main(argv: list[str] | None = None) -> int:
         # A stalled replay download gives up after 30 s without data and tries the next source.
         httpx.Client(timeout=httpx.Timeout(30.0, connect=15.0), follow_redirects=True) as http,
     ):
-        online = in_dota(http, steam_key, accounts) if steam_key else None
+        steam = steam_matches(http, steam_key, accounts) if steam_key else None
         result = collect(data_dir=args.data_dir, steam_state=args.replay_dir / STEAM_STATE.name, accounts=accounts,
-                         online=online, client=client, now=now, error_type=LeagueCollectionError)
-        print(f"{TITLE}: {len(online) if online is not None else 'unknown'} in Dota, {result['checked']} players checked, "
+                         steam=steam, client=client, now=now, error_type=LeagueCollectionError)
+        print(f"{TITLE}: Steam lists {len(steam) if steam is not None else 'unknown'} event games, "
+              f"{result['checked']} OpenDota player lists checked, "
               f"{result['matches']} matches, {result['fetched']} fetched, {result['waiting']} waiting for a replay URL, "
               f"{result['players_failed']} player lists failed; OpenDota paid calls {client.paid_calls}")
         notes = f"{TITLE} replays, kept {KEEP_REPLAYS.days} days; see site/rpg/data/replays.json."

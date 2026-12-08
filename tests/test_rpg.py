@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from rpg import collect, expire, harvest, players_to_check, release_tag, replay_sources
+from rpg import collect, expire, harvest, players_to_check, release_tag, replay_sources, steam_matches
 from test_match_details import FakeClient
 from test_replays import FakeUploads
 from test_rpg_replay import fake_replay
@@ -44,8 +44,8 @@ def read(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def run(tmp_path: Path, client: FakeClient, now: datetime = NOW, accounts=(1, 2), online=None) -> dict[str, int]:
-    return collect(data_dir=tmp_path, steam_state=tmp_path / "steam-state.json", accounts=accounts, online=online,
+def run(tmp_path: Path, client: FakeClient, now: datetime = NOW, accounts=(1, 2), steam=None) -> dict[str, int]:
+    return collect(data_dir=tmp_path, steam_state=tmp_path / "steam-state.json", accounts=accounts, steam=steam,
                    client=client, now=now, error_type=KeyError, sleep=lambda seconds: None)
 
 
@@ -81,26 +81,44 @@ def test_match_still_without_a_url_waits_and_is_checked_again_when_due(tmp_path:
     assert client.requested.count("/matches/6") == 3
 
 
-def test_only_players_in_dota_or_just_out_of_it_are_checked_between_sweeps() -> None:
+def test_opendota_lists_are_checked_only_at_the_sweep_which_comes_sooner_without_steam() -> None:
     state: dict[str, Any] = {}
     roster = [1, 2, 3]
-    assert players_to_check(accounts=roster, online={1}, state=state, now=NOW) == roster  # first run sweeps
-    assert players_to_check(accounts=roster, online={2}, state=state, now=NOW + timedelta(minutes=10)) == [1, 2]
-    assert players_to_check(accounts=roster, online=set(), state=state, now=NOW + timedelta(minutes=45)) == []
-    assert players_to_check(accounts=roster, online=set(), state=state, now=NOW + timedelta(hours=3)) == roster
-    # Without Steam (no key or it failed) everyone is checked.
-    assert players_to_check(accounts=roster, online=None, state=state, now=NOW + timedelta(hours=3, minutes=10)) == roster
+    assert players_to_check(accounts=roster, steam_ok=True, state=state, now=NOW) == roster  # first run sweeps
+    assert players_to_check(accounts=roster, steam_ok=True, state=state, now=NOW + timedelta(hours=2)) == []
+    assert players_to_check(accounts=roster, steam_ok=False, state=state, now=NOW + timedelta(minutes=30)) == []
+    assert players_to_check(accounts=roster, steam_ok=False, state=state, now=NOW + timedelta(hours=2)) == roster
+    assert players_to_check(accounts=roster, steam_ok=True, state=state, now=NOW + timedelta(hours=26)) == roster
+
+
+def test_games_steam_lists_are_fetched_without_any_opendota_list(tmp_path: Path) -> None:
+    client = Responses({LIST.format(1): [], "/matches/5": event_match(5, url=True)})
+    run(tmp_path, client, accounts=[1], steam=set())  # the sweep
+    client.requested.clear()
+
+    result = run(tmp_path, client, NOW + timedelta(minutes=5), accounts=[1], steam={5})
+    assert result["checked"] == 0 and result["matches"] == 1
+    assert client.requested == ["/matches/5"]
+
+
+def test_a_match_waiting_for_its_url_is_not_fetched_again_before_it_is_due(tmp_path: Path) -> None:
+    client = Responses({"/matches/6": event_match(6, url=False)})
+    run(tmp_path, client, accounts=[], steam={6})
+    assert client.requested.count("/matches/6") == 2
+
+    run(tmp_path, client, NOW + timedelta(minutes=5), accounts=[], steam={6})
+    assert client.requested.count("/matches/6") == 2
 
 
 def test_a_run_without_new_games_changes_no_committed_file(tmp_path: Path) -> None:
     client = Responses({LIST.format(1): [{"match_id": 5, "start_time": START}], "/matches/5": event_match(5, url=True)})
-    run(tmp_path, client, accounts=[1], online={1})
+    run(tmp_path, client, accounts=[1], steam={5})
     committed = {path: path.read_bytes() for path in tmp_path.rglob("*.json") if path.name != "steam-state.json"}
 
-    run(tmp_path, client, NOW + timedelta(minutes=10), accounts=[1], online={1})
+    run(tmp_path, client, NOW + timedelta(minutes=5), accounts=[1], steam={5})
     assert {path: path.read_bytes() for path in committed} == committed
-    assert "1" in read(tmp_path / "steam-state.json")["in_dota_utc"]
-    assert "in_dota_utc" not in read(tmp_path / "pending.json")
+    assert "last_sweep_utc" in read(tmp_path / "steam-state.json")
+    assert "last_sweep_utc" not in read(tmp_path / "pending.json")
 
 
 def test_failed_player_list_is_counted_and_others_still_collected(tmp_path: Path) -> None:
@@ -234,3 +252,18 @@ def test_summaries_written_by_a_stopped_run_reach_the_index(tmp_path: Path) -> N
     harvest(data_dir=tmp_path, replay_dir=tmp_path / "replays", client=client, http=replay_cdn(tmp_path), now=NOW, upload=None)
     row = read(tmp_path / "matches.json")["matches"][0]
     assert (row["summary"], row["ascension_level"]) == (True, 3)
+
+
+def test_steam_history_keeps_this_events_games_and_gives_none_when_steam_fails() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.params["account_id"] == "2":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"result": {"status": 1, "matches": [
+            {"match_id": 5, "lobby_type": 12, "start_time": START},
+            {"match_id": 6, "lobby_type": 7, "start_time": START},  # another lobby
+            {"match_id": 4, "lobby_type": 12, "start_time": 1_600_000_000},  # an earlier event
+        ]}})
+
+    with httpx.Client(transport=httpx.MockTransport(answer)) as http:
+        assert steam_matches(http, "key", [1]) == {5}
+        assert steam_matches(http, "key", [1, 2]) is None

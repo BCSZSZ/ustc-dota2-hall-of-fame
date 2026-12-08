@@ -1,11 +1,12 @@
 name: Watch for new league matches
 
-# Every 10 minutes (off the top of the hour), compare OpenDota's league match IDs with the
-# snapshot on main and start an incremental collection only when a new match appears or a
+# Every 5 minutes (off the top of the hour), start an incremental collection only when a new match appears or a
 # match still waiting for OpenDota's replay parse, its replay download or its STRATZ IMP is due for its next check.
+# Steam's league match history (free) is checked first; OpenDota's league match IDs, which the collection uses, are
+# asked for only when Steam lists a match newer than the snapshot on main, or when Steam is unavailable.
 on:
   schedule:
-    - cron: "7-59/10 * * * *"
+    - cron: "2-59/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -25,6 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
         run: |
           set -euo pipefail
 
@@ -52,19 +54,33 @@ jobs:
             exit 0
           fi
 
+          league=$(gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/site/data/league.json?ref=main")
+          known=$(jq -c '[.matches[].match_id, (.excluded_matches // [])[].match_id,
+                          (.metadata.incomplete_roster_match_ids // [])[],
+                          (.metadata.unavailable_matches // [])[].match_id]' <<<"$league")
+
+          if [ -n "$STEAM_API_KEY" ] && steam=$(curl -fsS --retry 2 --max-time 20 2>/dev/null \
+              "https://api.steampowered.com/IDOTA2Match_570/GetMatchHistory/v1/?key=$STEAM_API_KEY&league_id=19224&matches_requested=100") \
+              && jq -e '.result.matches' <<<"$steam" >/dev/null; then
+            latest=$(jq '[.matches[].start_time, (.excluded_matches // [])[].start_time] | max // 0' <<<"$league")
+            newer=$(jq -c --argjson latest "$latest" '[.result.matches[] | select(.start_time > $latest) | .match_id]' <<<"$steam")
+            if [ "$newer" = "[]" ]; then
+              echo "No new matches on Steam."
+              exit 0
+            fi
+            echo "Steam lists new match IDs: $newer"
+          else
+            echo "Steam's league match history was unavailable; asking OpenDota."
+          fi
+
           if ! remote=$(curl -fsS --retry 2 --max-time 20 https://api.opendota.com/api/leagues/19224/matchIds); then
             echo "::warning::OpenDota match IDs were unavailable; will check again next time."
             exit 0
           fi
 
-          known=$(gh api -H "Accept: application/vnd.github.raw" \
-            "repos/$REPO/contents/site/data/league.json?ref=main" \
-            | jq -c '[.matches[].match_id, (.excluded_matches // [])[].match_id,
-                      (.metadata.incomplete_roster_match_ids // [])[],
-                      (.metadata.unavailable_matches // [])[].match_id]')
           new=$(jq -nc --argjson remote "$remote" --argjson known "$known" '$remote - $known')
           if [ "$new" = "[]" ]; then
-            echo "No new matches."
+            echo "No new matches on OpenDota yet."
             exit 0
           fi
 
