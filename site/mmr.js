@@ -1,4 +1,4 @@
-import { buildLeagueRoster, describeMedals, medalEstimate } from "./matchmaker-model.js?v=12";
+import { buildLeagueRoster, describeMedals, medalEstimate } from "./matchmaker-model.js?v=13";
 import { loadSharedMmr, MAX_ALIAS_CHARS, saveSharedMmr, validAlias } from "./shared-mmr.js?v=4";
 
 const form = document.querySelector("#mmrForm");
@@ -205,6 +205,7 @@ async function loadEditor() {
     if (!response.ok) throw new Error("Could not read league snapshot (HTTP " + response.status + ")");
     const snapshot = await response.json();
     const players = buildLeagueRoster(snapshot)
+      .filter((player) => !player.inactive)
       .sort((left, right) => left.name.localeCompare(right.name, "zh-CN") || left.accountId - right.accountId);
     rows.append(...players.map(buildRow));
     rosterStatus.textContent = entries.size + " 名玩家";

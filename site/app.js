@@ -1,5 +1,5 @@
 import { loadPlayerAliases } from "./shared-mmr.js?v=4";
-import { averageScores, loadData, state as scoreState } from "./stats-core.js?v=31";
+import { averageScores, loadData, state as scoreState } from "./stats-core.js?v=32";
 
 const JST_OFFSET = "+09:00";
 const DAY_SECONDS = 86_400;
@@ -445,7 +445,10 @@ function render() {
   const matches = state.data.matches.filter(
     (match) => match.start_time >= state.from && match.start_time <= state.to,
   );
-  const { players, pairs } = calculate(matches, state.data.player_names, state.data.roster_additions);
+  // Inactive players' games still count for everyone else; only their own rows and matrix lines are left out.
+  const inactive = new Set(state.data.inactive_players || []);
+  const { players: everyone, pairs } = calculate(matches, state.data.player_names, state.data.roster_additions);
+  const players = everyone.filter((player) => !inactive.has(player.accountId));
   const scores = scoreAverages(matches);
   for (const player of players) {
     player.score = scores.get(player.accountId) ?? null;

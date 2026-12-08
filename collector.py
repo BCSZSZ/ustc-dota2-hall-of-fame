@@ -37,6 +37,20 @@ CORE_ROSTER_SEED_END = int(datetime(2026, 11, 27, tzinfo=JST).timestamp())
 # Core players added by hand before playing a league match. They are collected like everyone
 # else and listed on the leaderboard with no games.
 ROSTER_ADDITIONS = (191810399, 349809744)
+# Players marked inactive by hand: {"account_id": "note"}. They stay in the roster and every calculation (their
+# games, ratings and names are still collected); the site only stops listing them. Remove a line to list them again.
+INACTIVE_PLAYERS_FILE = "inactive_players.json"
+
+
+def load_inactive_players(path: Path) -> list[int]:
+    """Account IDs marked inactive in the hand-edited file next to league.json; none if it is missing."""
+    try:
+        marked = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    if not isinstance(marked, dict):
+        raise LeagueCollectionError(f"{path} must be an object of account ID to note")
+    return sorted(int(key) for key in marked if str(key).isdigit() and int(key) > 0)
 
 
 class LeagueCollectionError(RuntimeError):
@@ -501,6 +515,7 @@ def collect_league_data(
         "opendota_leaderboard_ranks": opendota_leaderboard_ranks,
         "player_groups": {"core": core_ids, "neighbour": neighbour_ids},
         "roster_additions": sorted(ROSTER_ADDITIONS),
+        "inactive_players": load_inactive_players(output_path.parent / INACTIVE_PLAYERS_FILE),
         "matches": ordered_matches,
         "excluded_matches": excluded_matches,
     }

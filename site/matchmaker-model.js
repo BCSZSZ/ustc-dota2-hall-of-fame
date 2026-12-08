@@ -219,9 +219,15 @@ function replayInhouse({ league, scoredMatches, median }, model, onMatch) {
   return inhouse;
 }
 
+// Players marked inactive by hand (site/data/inactive_players.json): still rated and counted, never listed.
+export function inactivePlayers(snapshot) {
+  return new Set((snapshot?.inactive_players || []).filter((accountId) => Number.isSafeInteger(accountId) && accountId > 0));
+}
+
 export function buildLeagueRoster(snapshot, manualMmr = {}, model = DEFAULT_MODEL) {
   const prepared = prepareLeague(snapshot, manualMmr);
   const inhouse = replayInhouse(prepared, model);
+  const inactive = inactivePlayers(snapshot);
   return [...prepared.league.values()].map((entry) => {
     const { accountId, name, games, baseRating, rankTier, stratzRankTier, leaderboardRank, ratingSource } = entry;
     const inhouseRating = inhouse.get(entry);
@@ -238,6 +244,7 @@ export function buildLeagueRoster(snapshot, manualMmr = {}, model = DEFAULT_MODE
       leaderboardRank,
       ratingSource,
       rating: baseRating === null ? null : baseRating + weight * (inhouseRating - baseRating),
+      inactive: inactive.has(accountId),
     };
   });
 }

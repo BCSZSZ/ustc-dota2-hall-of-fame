@@ -1,14 +1,14 @@
 // Player page: player.html?id=<account_id>[&from=YYYY-MM-DD&to=YYYY-MM-DD].
 
 import { leagueEntries, positionMaps, publicMaps } from "./heatmaps.js?v=8";
-import { positionProfile } from "./matchmaker-model.js?v=12";
-import { peersSection } from "./peers.js?v=1";
+import { positionProfile } from "./matchmaker-model.js?v=13";
+import { peersSection } from "./peers.js?v=2";
 import { laneSection } from "./positions.js?v=7";
 import {
   LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, itemLabel, kda,
   loadData, matchHref, meanOf, playerName, playerSummary, publicHeroPool, rate, record, rounded, scoreText, scoreTip, section, methodLink,
   smoothed, sortableTable, state, statCard, titleChips, visibleMatches,
-} from "./stats-core.js?v=31";
+} from "./stats-core.js?v=32";
 
 const TABS = { league: "联赛", public: "常规比赛" };
 let tab = new URLSearchParams(location.hash.slice(1)).get("tab") === "public" ? "public" : "league";

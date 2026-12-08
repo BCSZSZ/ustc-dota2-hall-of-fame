@@ -1,7 +1,7 @@
 import { heroPool, metaEdge, overallEdge, suggestBp } from "./bp-model.js?v=3";
 import {
   attachPositionRatings, buildLeagueRoster, calibrateModel, forecastTeams, POSITION_NAMES, teamLineup,
-} from "./matchmaker-model.js?v=12";
+} from "./matchmaker-model.js?v=13";
 import { loadSharedMmr } from "./shared-mmr.js?v=4";
 
 const form = document.querySelector("#bpForm");
@@ -340,7 +340,7 @@ async function load() {
   const ratings = shared?.ratings ?? {};
   const model = calibrateModel(named, ratings).applied;
   scale = model.scale;
-  roster = attachPositionRatings(buildLeagueRoster(named, ratings, model).filter((player) => Number.isFinite(player.rating)), stats?.players)
+  roster = attachPositionRatings(buildLeagueRoster(named, ratings, model).filter((player) => Number.isFinite(player.rating) && !player.inactive), stats?.players)
     .sort((left, right) => left.name.localeCompare(right.name, "zh-CN") || left.accountId - right.accountId);
   playersById = new Map(roster.map((player) => [player.accountId, player]));
   readPreset();

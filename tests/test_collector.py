@@ -317,6 +317,18 @@ def test_roster_additions_are_core_and_collected_without_matches() -> None:
     assert set(ROSTER_ADDITIONS) <= set(core)
 
 
+def test_inactive_players_are_read_from_the_marked_file(tmp_path: Path) -> None:
+    from collector import load_inactive_players
+
+    path = tmp_path / "inactive_players.json"
+    assert load_inactive_players(path) == []
+    path.write_text('{"1007302804": "note", "12": "", "x": "ignored", "0": "ignored"}', encoding="utf-8")
+    assert load_inactive_players(path) == [12, 1007302804]
+    path.write_text("[12]", encoding="utf-8")
+    with pytest.raises(LeagueCollectionError):
+        load_inactive_players(path)
+
+
 def test_incremental_run_fetches_only_new_matches_and_reuses_ranks(tmp_path: Path) -> None:
     output = tmp_path / "league.json"
     write_snapshot(

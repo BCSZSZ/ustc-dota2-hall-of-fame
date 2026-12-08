@@ -1,10 +1,10 @@
 // Stats list page: matches, heroes and items, players. Each match and player opens its own page.
 
 import {
-  average, averageDims, bindRange, comebackTag, el, estimateTag, formatDate, formatDuration, hero, heroIcon, heroLabel, item, itemLabel, kda,
+  average, averageDims, bindRange, comebackTag, el, estimateTag, formatDate, formatDuration, hero, heroIcon, heroLabel, isListed, item, itemLabel, kda,
   loadData, matchHref, minutes, percent, playerHref, playerName, playerSummary, rangeParams, rate, record, section, methodLink, smoothed,
   sortableTable, state, statCard, teamPanel, visibleMatches, won,
-} from "./stats-core.js?v=31";
+} from "./stats-core.js?v=32";
 
 // League-wide numbers for the chosen range: side win rate, game length, and how often the side that got first
 // blood, the first tower and the first Roshan won (match_details.py _firsts).
@@ -161,6 +161,7 @@ function recordWall(matches) {
     let best = null;
     for (const match of matches) {
       for (const player of match.players) {
+        if (player.account_id && !isListed(player.account_id)) continue;
         const value = record.value(player);
         if (Number.isFinite(value) && value > 0 && (!best || value > best.value)) best = { value, match, player };
       }
@@ -182,7 +183,7 @@ function renderPlayers(panel, matches) {
   const byPlayer = new Map(state.roster.map((accountId) => [accountId, []]));
   for (const match of matches) {
     for (const player of match.players) {
-      if (!player.account_id) continue;
+      if (!isListed(player.account_id)) continue;
       if (!byPlayer.has(player.account_id)) byPlayer.set(player.account_id, []);
       byPlayer.get(player.account_id).push({ match, player, won: won(match, player) });
     }
