@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from rpg_stats import affix_name, build_names, build_stats, read_localization, scores, used_keys
+from rpg_stats import affix_name, bonus_gold, build_names, build_stats, read_localization, scores, used_keys
 
 NOW = datetime(2026, 12, 8, 6, tzinfo=UTC)
 LOCALIZATION = """
@@ -79,3 +79,14 @@ def test_only_league_players_get_rows_but_strangers_count_in_the_team_shares() -
     assert stats["players"] == {"1": "甲", "2": "2"}
     assert stats["rows"][0]["items"] == [["item_dc_ballista", [["affix_a", 5, "cost"]]], ["item_moon_shard", []]]
     assert stats["rows"][0]["souv"] == [["item_dark_carnival_relic_x", []]]
+
+
+def test_the_bonus_round_winner_is_the_one_with_more_gold_and_team_rounds_have_none() -> None:
+    rooms = [{"encounter_name": "combat_1_bubble_frogs", "player_gold": {"0": 100, "1": 100}},
+             {"encounter_name": "bonus_unicycle_race", "player_gold": {"0": 2890, "1": 2690, "2": 2690, "3": 2690}},
+             {"encounter_name": "bonus_mystery_box", "player_gold": {"0": 3500, "1": 3500, "2": 3300, "3": 3300}},
+             {"encounter_name": "bonus_rolling_globe", "player_gold": {"0": 2670, "1": 2670, "2": 2670, "3": 2670}}]
+    assert bonus_gold(rooms, "0") == [["bonus_unicycle_race", 2890, 1], ["bonus_mystery_box", 3500, 1],
+                                      ["bonus_rolling_globe", 2670, 0]]
+    assert bonus_gold(rooms, "2") == [["bonus_unicycle_race", 2690, 0], ["bonus_mystery_box", 3300, 0],
+                                      ["bonus_rolling_globe", 2670, 0]]

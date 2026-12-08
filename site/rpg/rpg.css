@@ -493,6 +493,27 @@ a.record-card {
   font-size: 0.75rem;
 }
 
+/* ---------- 小游戏 ---------- */
+
+.bonus-cell {
+  display: inline-grid;
+  justify-items: end;
+  line-height: 1.2;
+}
+
+.bonus-cell small {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.record-card .player-mark {
+  display: grid;
+  place-items: center;
+  color: var(--gold-300);
+  font-size: 1.6rem;
+  font-weight: 900;
+}
+
 /* ---------- 对局一览 ---------- */
 
 .waiting-note {

@@ -8,7 +8,7 @@ const { stats } = await loadData(() => render());
 const TOP = 20; // rows a rate list shows before 展开全部
 const runsById = new Map(stats.runs.map((run) => [run.m, run]));
 const levels = [...new Set(stats.runs.map((run) => run.lvl))].sort((a, b) => a - b);
-const TABS = ["records", "matches", "clears", "players", "heroes", "builds", "rooms"];
+const TABS = ["records", "matches", "clears", "players", "heroes", "builds", "rooms", "bonus"];
 const state = { tab: "records", level: null, wonOnly: false, buildHero: "", player: "", shown: 50 };
 const kills = (row) => row.ck + row.cap + row.eli;
 const resultText = (run) => (run.won ? "通关" : `止步第 ${run.rounds} 关`);
@@ -440,6 +440,77 @@ function renderRooms(view) {
     el("div", { class: "room-grid" }, sorted.filter(([room]) => room.startsWith("bonus_")).map(card)));
 }
 
+// ---------- 小游戏 ----------
+
+const MIN_PLAYS = 5; // plays needed for the rate and average records
+
+function renderBonus(view) {
+  view.append(heading("MINI GAMES", "小游戏",
+    "奖励关卡里每名光荣榜选手拿到的金钱。比赛类小游戏的第一名比其他人多拿 200 或 400 金（并列时平分），据此算出冠军；英雄炮弹和环球旅行是全队一起拿钱，没有冠军。录像结算里只有金钱，没有属性书和命。"));
+  const rows = visibleRows();
+  // game -> { plays: [{row, gold, champion}], contest }
+  const games = new Map();
+  for (const row of rows) {
+    for (const [game, gold, champion] of row.bonus ?? []) {
+      if (!games.has(game)) games.set(game, { plays: [], contest: false });
+      games.get(game).plays.push({ row, gold, champion });
+      if (champion) games.get(game).contest = true;
+    }
+  }
+  if (!games.size) return view.append(empty());
+  const order = [...games].sort((a, b) => b[1].plays.length - a[1].plays.length);
+
+  // One row per player, a column per game: average gold, and titles won in contests.
+  const players = [...groupBy(rows, (row) => row.a).keys()].map((account) => {
+    const byGame = Object.fromEntries(order.map(([game, entry]) => {
+      const own = entry.plays.filter((play) => play.row.a === account);
+      return [game, own.length ? { n: own.length, gold: mean(own, (play) => play.gold), wins: own.filter((play) => play.champion).length } : null];
+    }));
+    return { account, byGame };
+  }).filter((player) => Object.values(player.byGame).some(Boolean));
+  view.append(el("h3", {}, "选手 × 小游戏"),
+    el("p", { class: "caption" }, "每格是平均金钱；比赛类小游戏下面是冠军次数和参加次数。点表头排序。"),
+    sortableTable([
+      { label: "选手", value: (player) => playerName(player.account) },
+      ...order.map(([game, entry]) => ({
+        label: name("room", game),
+        value: (player) => player.byGame[game]?.gold ?? null,
+        render: (player) => {
+          const cell = player.byGame[game];
+          if (!cell) return el("span", { class: "dim" }, "—");
+          return el("span", { class: "bonus-cell" }, el("strong", {}, fmt(cell.gold)),
+            el("small", {}, entry.contest ? `🏆 ${cell.wins} / ${cell.n}` : `${cell.n} 次`));
+        },
+      })),
+    ], players, 1));
+
+  for (const [game, entry] of order) {
+    const plays = entry.plays;
+    const runs = new Set(plays.map((play) => play.row.m)).size;
+    view.append(el("h3", {}, name("room", game)),
+      el("p", { class: "caption" }, `出现在 ${runs} 局 · 光荣榜选手平均每人 ${fmt(mean(plays, (play) => play.gold))} 金${entry.contest ? "" : " · 全队同额，没有冠军"}`));
+    const cards = [];
+    const richest = best(plays, (play) => play.gold);
+    if (richest) cards.push(recordCard({ label: "单局最多金钱", value: fmt(richest.score), row: richest.item.row, portrait: heroPortrait(richest.item.row.h) }));
+    const perPlayer = [...groupBy(plays, (play) => play.row.a)].map(([account, own]) => ({
+      account, n: own.length, wins: own.filter((play) => play.champion).length, gold: mean(own, (play) => play.gold),
+    }));
+    const playerCard = (label, value, player, note, kind = "") => el("div", { class: `record-card ${kind}` },
+      el("span", { class: "portrait player-mark" }, playerName(player.account).slice(0, 1)),
+      el("span", { class: "record-label" }, label), el("strong", {}, value),
+      el("span", { class: "record-who" }, playerName(player.account)), el("small", {}, note));
+    if (entry.contest) {
+      const most = best(perPlayer, (player) => player.wins);
+      if (most) cards.push(playerCard("冠军最多", `${most.score} 次`, most.item, `参加 ${most.item.n} 次 · 冠军率 ${pct(most.score / most.item.n)}`, "hero-best"));
+      const rate = best(perPlayer.filter((player) => player.n >= MIN_PLAYS), (player) => player.wins / player.n);
+      if (rate) cards.push(playerCard("冠军率最高", pct(rate.score), rate.item, `${rate.item.wins} / ${rate.item.n} 次 · 至少 ${MIN_PLAYS} 次`, "hero-best"));
+    }
+    const rich = best(perPlayer.filter((player) => player.n >= MIN_PLAYS), (player) => player.gold);
+    if (rich) cards.push(playerCard("平均金钱最高", fmt(rich.score), rich.item, `参加 ${rich.item.n} 次 · 至少 ${MIN_PLAYS} 次`, "boss"));
+    view.append(el("div", { class: "record-grid" }, cards));
+  }
+}
+
 // ---------- 对局一览 ----------
 
 const PAGE = 50;
@@ -503,7 +574,7 @@ function renderMatches(view) {
 
 // ---------- page ----------
 
-const VIEWS = { records: renderRecords, matches: renderMatches, clears: renderClears, players: renderPlayers, heroes: renderHeroes, builds: renderBuilds, rooms: renderRooms };
+const VIEWS = { bonus: renderBonus, records: renderRecords, matches: renderMatches, clears: renderClears, players: renderPlayers, heroes: renderHeroes, builds: renderBuilds, rooms: renderRooms };
 const view = document.getElementById("view");
 
 function render() {

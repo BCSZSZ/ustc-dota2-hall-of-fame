@@ -291,6 +291,19 @@ def _loadout(item: dict[str, Any]) -> list[Any]:
                            for affix in item.get("affix_list") or []]]
 
 
+def bonus_gold(rooms: list[dict[str, Any]], player_id: str) -> list[list[Any]]:
+    """[room, gold, champion] for each bonus round. The winner of a contest round gets more gold than the rest (+200
+    or +400 in the 2026-12 games, split when tied); in a team round everyone gets the same, so no one wins it."""
+    result = []
+    for room in rooms:
+        golds = room.get("player_gold") or {}
+        if not room["encounter_name"].startswith("bonus_") or player_id not in golds:
+            continue
+        gold, top = golds[player_id], max(golds.values())
+        result.append([room["encounter_name"], gold, int(gold == top > min(golds.values()))])
+    return result
+
+
 def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str, str], now: datetime) -> dict[str, Any]:
     run_rows, rows = [], []
     for run in sorted(runs, key=lambda item: -item["start_time"]):
@@ -333,6 +346,7 @@ def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str
                 "souv": [_loadout(item) for item in items if item.get("souvenir")],
                 "bosses": bosses,
                 "abil": [[ability["name"], ability.get("level")] for ability in player.get("ability_list") or []],
+                "bonus": bonus_gold(rooms, player_id),
             })
     return {"schema_version": 2, "generated_at_utc": _iso(now),
             "score": {"weights": WEIGHTS, "level_step": LEVEL_STEP, "full_rounds": FULL_ROUNDS},
