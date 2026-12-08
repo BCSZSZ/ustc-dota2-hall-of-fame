@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from rpg_stats import affix_name, bonus_gold, build_names, build_stats, read_localization, scores, used_keys
+from rpg_stats import affix_name, bonus_gold, build_names, build_stats, hero_ids, read_localization, scores, used_keys
 
 NOW = datetime(2026, 12, 8, 6, tzinfo=UTC)
 LOCALIZATION = """
@@ -79,6 +79,21 @@ def test_only_league_players_get_rows_but_strangers_count_in_the_team_shares() -
     assert stats["players"] == {"1": "甲", "2": "2"}
     assert stats["rows"][0]["items"] == [["item_dc_ballista", [["affix_a", 5, "cost"]]], ["item_moon_shard", []]]
     assert stats["rows"][0]["souv"] == [["item_dark_carnival_relic_x", []]]
+
+
+def test_a_missing_hero_comes_from_the_hero_unit_that_dealt_the_damage() -> None:
+    hits = lambda *units: [{"unit": unit, "ability": "attack", "is_hero": 1, "damage": 1} for unit in units]  # noqa: E731
+    players = {"0": {"account_id": 1, "hero_id": 0}, "1": {"account_id": 2, "hero_id": 0},
+               "2": {"account_id": 3, "hero_id": 9}, "3": {"account_id": 4, "hero_id": 0}}
+    run = {"match_id": 7, "start_time": 100, "players": players, "summary": summary(**{
+        "0": player(damage_list=hits("npc_dota_hero_shredder")),
+        "1": player(damage_list=hits("npc_dota_hero_shredder", "npc_dota_hero_mirana")),  # ambiguous: kept as is
+        "2": player(damage_list=hits("npc_dota_hero_shredder")),  # OpenDota's hero wins
+        "3": player()})}
+    units = hero_ids({"heroes": {"98": {"key": "npc_dota_hero_shredder"}, "9": {"key": "npc_dota_hero_mirana"}}})
+    stats = build_stats(runs=[run], roster={1, 2, 3, 4}, names={}, now=NOW, heroes_by_unit=units)
+    assert [slot[1] for slot in stats["runs"][0]["team"]] == [98, 0, 9, 0]
+    assert [row["h"] for row in stats["rows"]] == [98, 0, 9, 0]
 
 
 def test_the_bonus_round_winner_is_the_one_with_more_gold_and_team_rounds_have_none() -> None:

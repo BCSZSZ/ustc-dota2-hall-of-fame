@@ -311,11 +311,34 @@ def bonus_gold(rooms: list[dict[str, Any]], player_id: str, played: list[dict[st
     return result
 
 
-def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str, str], now: datetime) -> dict[str, Any]:
+def hero_ids(constants: dict[str, Any]) -> dict[str, int]:
+    """Hero ID per unit name (npc_dota_hero_*), from constants.json."""
+    return {hero["key"]: int(hero_id) for hero_id, hero in constants.get("heroes", {}).items() if hero.get("key")}
+
+
+def run_heroes(run: dict[str, Any], heroes_by_unit: dict[str, int]) -> dict[str, Any]:
+    """Hero ID per player ID. OpenDota's, except where it has none (0 for a player whose hero was gone at the end,
+    e.g. Kotori in 9116222587): then the one hero unit that dealt the player's damage in the replay summary. Checked
+    2026-12-08 on 356 runs: where OpenDota has a hero, that unit is the same hero for all 1423 players."""
+    result = {}
+    for player_id, player in run["players"].items():
+        hero = player.get("hero_id")
+        if not hero:
+            summary = run["summary"].get("player_list", {}).get(player_id) or {}
+            units = {entry.get("unit") for entry in summary.get("damage_list") or [] if entry.get("is_hero")}
+            found = {heroes_by_unit[unit] for unit in units if unit in heroes_by_unit}
+            hero = found.pop() if len(found) == 1 else hero
+        result[player_id] = hero
+    return result
+
+
+def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str, str], now: datetime,
+                heroes_by_unit: dict[str, int] | None = None) -> dict[str, Any]:
     run_rows, rows = [], []
     for run in sorted(runs, key=lambda item: -item["start_time"]):
         summary = run["summary"]
         team = run["players"]
+        heroes = run_heroes(run, heroes_by_unit or {})
         members = [player_id for player_id, player in team.items() if player.get("account_id") in roster]
         if not members:
             continue
@@ -329,7 +352,7 @@ def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str
         ranked = scores(summary)
         # [account (None outside the roster), hero, 最夯 score] per player slot.
         run_rows[-1]["team"] = [[player.get("account_id") if player.get("account_id") in roster else None,
-                                 player.get("hero_id"), ranked.get(player_id, (0, 0))[1]]
+                                 heroes[player_id], ranked.get(player_id, (0, 0))[1]]
                                 for player_id, player in sorted(team.items(), key=lambda pair: int(pair[0]))]
         titles: dict[str, list[str]] = {}
         for entry in summary.get("accolade_list") or []:
@@ -342,7 +365,7 @@ def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str
             bosses = {boss["unit"]: boss["damage"] for boss in player.get("boss_damage_list") or []}
             performance, score = ranked[player_id]
             rows.append({
-                "m": run["match_id"], "a": team[player_id]["account_id"], "h": team[player_id]["hero_id"], "p": int(player_id),
+                "m": run["match_id"], "a": team[player_id]["account_id"], "h": heroes[player_id], "p": int(player_id),
                 "dmg": player.get("hero_damage", 0), "unit": player.get("unit_damage", 0), "boss": player.get("boss_damage", 0),
                 "final": bosses.get(FINAL_BOSS, 0), "taken": player.get("damage_taken", 0), "heal": player.get("healing", 0),
                 "ck": player.get("creep_kills", 0), "cap": player.get("captain_kills", 0), "eli": player.get("elite_kills", 0),
@@ -398,7 +421,8 @@ def refresh(*, site: Path, http: httpx.Client, now: datetime) -> dict[str, int]:
     # Inactive players (site/data/inactive_players.json via league.json) count like teammates outside the roster:
     # their games are still collected in runs/, only their own rows and records leave the page.
     roster = set(_read(data_dir / "matches.json").get("roster", [])) - set(league.get("inactive_players", []))
-    stats = build_stats(runs=runs, roster=roster, names=league.get("player_names", {}), now=now)
+    stats = build_stats(runs=runs, roster=roster, names=league.get("player_names", {}), now=now,
+                        heroes_by_unit=hero_ids(_read(site / "data" / "constants.json")))
     # Rewritten only when something besides the time changed, so a run without new games commits nothing.
     before = _read(data_dir / "stats.json")
     if {**before, "generated_at_utc": None} != {**stats, "generated_at_utc": None}:
