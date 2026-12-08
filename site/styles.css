@@ -204,6 +204,44 @@ button {
   font-size: 0.9rem;
 }
 
+/* Switch between the league site and the 迷乱奇境英雄榜 sub-site (site/rpg has the same control in its colours). */
+.site-switch {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 5;
+  display: flex;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 4px;
+  border: 1px solid rgba(255, 213, 107, 0.7);
+  border-top: 0;
+  border-radius: 0 0 14px 14px;
+  background: rgba(75, 0, 16, 0.82);
+  transform: translateX(-50%);
+  backdrop-filter: blur(6px);
+}
+
+.site-switch a {
+  padding: 7px 16px;
+  border-radius: 10px;
+  color: var(--gold-100);
+  font-weight: 800;
+  white-space: nowrap;
+  text-decoration: none;
+  opacity: 0.8;
+}
+
+.site-switch a:hover {
+  opacity: 1;
+}
+
+.site-switch a[aria-current="page"] {
+  color: var(--red-950);
+  background: linear-gradient(180deg, var(--gold-100), var(--gold-300));
+  opacity: 1;
+}
+
 .hero-tools {
   display: flex;
   flex-wrap: wrap;

@@ -20,8 +20,8 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    # Usually a minute; the first run downloads the whole backlog (10-20 MB a replay).
-    timeout-minutes: 150
+    # Usually a minute; a backlog of replays (10-20 MB each) is worked through 40 minutes per run.
+    timeout-minutes: 75
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -55,7 +55,7 @@ jobs:
           # Optional: without it every player is checked on every run.
           STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
           GH_TOKEN: ${{ github.token }}
-        run: python rpg.py --keep-replays
+        run: python rpg.py --keep-replays --harvest-minutes 40
 
       - name: Save Steam check state
         if: always() && hashFiles('replays/rpg/steam-state.json') != ''

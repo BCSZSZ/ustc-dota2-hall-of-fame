@@ -259,9 +259,12 @@ def record_summary(data_dir: Path, row: dict[str, Any], summary: dict[str, Any] 
 
 
 def harvest(*, data_dir: Path, replay_dir: Path, client: Any, http: httpx.Client, now: datetime,
-            upload: Uploader | None) -> dict[str, int]:
+            upload: Uploader | None, budget: timedelta | None = None,
+            monotonic: Callable[[], float] = time.monotonic) -> dict[str, int]:
     """Download each replay that still has work: its summary is missing, or it is under KEEP_REPLAYS old and not
-    archived yet (upload is None: keep nothing). Extract the summary, upload, and delete the local copy."""
+    archived yet (upload is None: keep nothing). Extract the summary, upload, and delete the local copy. Missing
+    summaries go first, then newest first; no new download starts once budget has passed, and the next run goes on
+    from there."""
     payload = _read(data_dir / "matches.json")
     rows = payload.get("matches", [])
     # A run stopped mid-way leaves summaries the index does not know yet.
@@ -282,9 +285,14 @@ def harvest(*, data_dir: Path, replay_dir: Path, client: Any, http: httpx.Client
         client=client, error_type=LeagueCollectionError, now=now,
     )
     by_id = {row["match_id"]: row for row in rows}
+    jobs.sort(key=lambda job: ((data_dir / "runs" / f"{job[0]}.json").exists(), -by_id[job[0]]["start_time"]))
     results: dict[int, dict[str, Any] | str] = {}
     summaries = kept = 0
-    for match_id, url, _ in jobs:
+    stop_at = monotonic() + budget.total_seconds() if budget is not None else None
+    for done, (match_id, url, _) in enumerate(jobs):
+        if stop_at is not None and monotonic() >= stop_at:
+            print(f"Replays: time budget used; {len(jobs) - done} left for the next run")
+            break
         row = by_id[match_id]
         tag = release_tag(row["start_time"])
         path = None
@@ -361,6 +369,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep-replays", action="store_true",
                         help="upload replays to GitHub Releases for a week and delete older ones")
     parser.add_argument("--max-paid-calls", type=int, default=int(os.getenv("OPENDOTA_MAX_PAID_CALLS", "250")))
+    parser.add_argument("--harvest-minutes", type=float, default=None,
+                        help="start no new replay download after this many minutes (the rest waits for the next run)")
     args = parser.parse_args(argv)
     now = datetime.now(UTC)
     accounts = roster(args.league)
@@ -378,7 +388,8 @@ def main(argv: list[str] | None = None) -> int:
               f"{result['players_failed']} player lists failed; OpenDota paid calls {client.paid_calls}")
         notes = f"{TITLE} replays, kept {KEEP_REPLAYS.days} days; see site/rpg/data/replays.json."
         harvested = harvest(data_dir=args.data_dir, replay_dir=args.replay_dir, client=client, http=http, now=now,
-                            upload=gh_uploader(notes=notes) if args.keep_replays else None)
+                            upload=gh_uploader(notes=notes) if args.keep_replays else None,
+                            budget=timedelta(minutes=args.harvest_minutes) if args.harvest_minutes else None)
         print(f"Replays: {harvested['summaries']} summaries extracted, {harvested['archived']} kept in Releases, "
               f"{harvested['failed']} failed")
     if args.keep_replays:

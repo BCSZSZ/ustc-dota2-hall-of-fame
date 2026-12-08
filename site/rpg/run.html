@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0c0f1d" />
+    <meta name="description" content="迷乱奇境单局结算：关卡、队伍数据、出装与强化。" />
+    <title>对局详情 · 迷乱奇境英雄榜</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./rpg.css?v=3" />
+    <link rel="modulepreload" href="./rpg-core.js?v=1" />
+    <link rel="preload" href="./data/stats.json" as="fetch" crossorigin />
+    <link rel="preload" href="./data/names.json" as="fetch" crossorigin />
+    <link rel="preload" href="../data/constants.json" as="fetch" crossorigin />
+    <script>
+      // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
+      if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("../sw.js");
+    </script>
+    <script src="./run.js?v=2" type="module"></script>
+  </head>
+  <body>
+    <nav class="site-switch" aria-label="切换站点">
+      <a href="../">科大光荣榜</a>
+      <a href="./" aria-current="page">迷乱奇境英雄榜</a>
+    </nav>
+    <header class="rpg-hero run-hero" id="runHero">
+      <p class="eyebrow">DARK CARNIVAL · 对局详情</p>
+      <h1>正在读取结算……</h1>
+    </header>
+
+    <main class="page-shell" id="runMain"></main>
+
+    <footer class="credits">
+      结算数据读取自 Valve 录像；图片与文字 © Valve；活动道具图标取自
+      <a href="https://github.com/feng-yifan/cosmicchaos" target="_blank" rel="noopener">feng-yifan/cosmicchaos</a>。
+    </footer>
+  </body>
+</html>

@@ -152,6 +152,12 @@ def used_keys(runs: list[dict[str, Any]]) -> dict[str, set[str]]:
                     if affix.get("eldritch_affix"):
                         keys["affix"].add(affix["eldritch_affix"])
             keys["ability"].update(ability["name"] for ability in player.get("ability_list") or [])
+            # Damage and healing sources (the run page's breakdowns); attacks and regeneration are named on the page.
+            for source in (player.get("damage_list") or []) + (player.get("healing_list") or []):
+                ability = source.get("ability") or ""
+                if ability and ability not in ("attack", "regen"):
+                    kind = "souvenir" if ability.startswith(SOUVENIR_PREFIX) else "item" if ability.startswith("item_") else "ability"
+                    keys[kind].add(ability)
             keys["boss"].update(boss["unit"] for boss in player.get("boss_damage_list") or [])
     return keys
 
@@ -280,6 +286,11 @@ def scores(summary: dict[str, Any]) -> dict[str, tuple[float, float]]:
     return out
 
 
+def _loadout(item: dict[str, Any]) -> list[Any]:
+    return [item["name"], [[affix["name"], affix.get("level"), affix.get("eldritch_affix")]
+                           for affix in item.get("affix_list") or []]]
+
+
 def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str, str], now: datetime) -> dict[str, Any]:
     run_rows, rows = [], []
     for run in sorted(runs, key=lambda item: -item["start_time"]):
@@ -294,10 +305,12 @@ def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str
             "won": bool(summary.get("won_game")), "rounds": summary.get("rounds_played"), "time": summary.get("game_time"),
             "end": rooms[-1]["encounter_name"] if rooms else None,
             "rooms": [[room["encounter_name"], room.get("stars_earned")] for room in rooms],
-            "team": [[player.get("account_id") if player.get("account_id") in roster else None, player.get("hero_id")]
-                     for _, player in sorted(team.items(), key=lambda pair: int(pair[0]))],
         })
         ranked = scores(summary)
+        # [account (None outside the roster), hero, 最夯 score] per player slot.
+        run_rows[-1]["team"] = [[player.get("account_id") if player.get("account_id") in roster else None,
+                                 player.get("hero_id"), ranked.get(player_id, (0, 0))[1]]
+                                for player_id, player in sorted(team.items(), key=lambda pair: int(pair[0]))]
         titles: dict[str, list[str]] = {}
         for entry in summary.get("accolade_list") or []:
             titles.setdefault(str(entry.get("player_id")), []).append(entry["accolade"])
@@ -315,14 +328,13 @@ def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str
                 "ck": player.get("creep_kills", 0), "cap": player.get("captain_kills", 0), "eli": player.get("elite_kills", 0),
                 "d": player.get("deaths", 0), "perf": performance, "score": score,
                 "titles": titles.get(player_id, []),
-                "items": [item["name"] for item in items if not item.get("souvenir")],
-                "souv": [item["name"] for item in items if item.get("souvenir")],
-                "aff": [[affix["name"], affix.get("level"), affix.get("eldritch_affix")]
-                        for item in items for affix in item.get("affix_list") or []],
+                # [item, [[enchantment, level, eldritch cost or None], ...]]: each enchantment stays on its item.
+                "items": [_loadout(item) for item in items if not item.get("souvenir")],
+                "souv": [_loadout(item) for item in items if item.get("souvenir")],
                 "bosses": bosses,
                 "abil": [[ability["name"], ability.get("level")] for ability in player.get("ability_list") or []],
             })
-    return {"schema_version": 1, "generated_at_utc": _iso(now),
+    return {"schema_version": 2, "generated_at_utc": _iso(now),
             "score": {"weights": WEIGHTS, "level_step": LEVEL_STEP, "full_rounds": FULL_ROUNDS},
             "players": {str(account): names.get(str(account), str(account)) for account in sorted(roster)},
             "runs": run_rows, "rows": rows}

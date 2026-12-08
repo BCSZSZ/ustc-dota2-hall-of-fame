@@ -1,67 +1,19 @@
 // 迷乱奇境英雄榜: records, boards and build rates computed from data/stats.json (see rpg_stats.py).
-import { loadPlayerAliases } from "../shared-mmr.js?v=4";
+import {
+  FINAL_BOSS, clock, data, day, el, fmt, heroIcon, heroName, heroSrc, icon, isEldritchCost, levelClass, levelName,
+  loadData, name, pct, playerName, runHref,
+} from "./rpg-core.js?v=1";
 
-const load = (url) => fetch(url).then((response) => {
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
-  return response.json();
-});
-
-// Registered aliases replace Steam names, as on the main site; a later answer from the service redraws the page.
-const [stats, names, constants, aliases] = await Promise.all([
-  load("./data/stats.json"),
-  load("./data/names.json"),
-  load("../data/constants.json"),
-  loadPlayerAliases((fresh) => {
-    Object.assign(stats.players, fresh);
-    render();
-  }),
-]);
-Object.assign(stats.players, aliases);
-
-const FINAL_BOSS = "npc_dota_boss_cogliacci";
-const TOP = 24; // rows a rate list shows before 展开全部
+const { stats } = await loadData(() => render());
+const TOP = 20; // rows a rate list shows before 展开全部
 const runsById = new Map(stats.runs.map((run) => [run.m, run]));
 const levels = [...new Set(stats.runs.map((run) => run.lvl))].sort((a, b) => a - b);
+const TABS = ["records", "clears", "players", "heroes", "builds", "rooms"];
 const state = { tab: "records", level: null, wonOnly: false, buildHero: "" };
+const kills = (row) => row.ck + row.cap + row.eli;
+const resultText = (run) => (run.won ? "通关" : `止步第 ${run.rounds} 关`);
 
 // ---------- helpers ----------
-
-function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(attrs)) {
-    if (value == null || value === false) continue;
-    if (key === "class") node.className = value;
-    else if (key === "style") node.style.cssText = value;
-    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value === true ? "" : value);
-  }
-  node.append(...children.flat().filter((child) => child != null && child !== false));
-  return node;
-}
-
-const fmt = (value) => Math.round(value ?? 0).toLocaleString("zh-CN");
-const pct = (value) => `${(value * 100).toFixed(value >= 0.1 ? 0 : 1)}%`;
-const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
-const date = (unix) => new Date(unix * 1000).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
-const name = (kind, key) => names.names?.[kind]?.[key] ?? key;
-const levelName = (level) => name("level", String(level));
-const heroName = (id) => constants.heroes?.[id]?.name ?? `英雄 ${id}`;
-const heroSrc = (id) => `../img/heroes/${id}.webp`;
-const playerName = (account) => stats.players[account] ?? String(account);
-const kills = (row) => row.ck + row.cap + row.eli;
-
-function icon(kind, key, attrs = {}) {
-  const src = names.icons?.[kind]?.[key];
-  return src ? el("img", { src, alt: "", loading: "lazy", title: name(kind, key), ...attrs }) : null;
-}
-
-function heroIcon(id, attrs = {}) {
-  return el("img", { class: "hero-icon", src: heroSrc(id), alt: heroName(id), title: heroName(id), loading: "lazy", ...attrs });
-}
-
-function affixClass(level, eldritch) {
-  return eldritch ? "lvl-eldritch" : `lvl-${Math.min(Math.max(level ?? 1, 1), 5)}`;
-}
 
 function heading(eyebrow, title, caption) {
   return el("div", { class: "panel-heading" },
@@ -69,12 +21,17 @@ function heading(eyebrow, title, caption) {
     caption ? el("p", { class: "caption" }, caption) : null);
 }
 
-// A table whose headers sort it. columns: [label, value(row), render(row)?, {numeric}]
-function sortableTable(columns, rows, sortIndex) {
+const empty = () => el("p", { class: "empty" }, "这个筛选下还没有对局。");
+
+// A table whose headers sort it. columns: {label, value(row), render?(row), sort?}. detail {key, render} adds a row
+// under a row that a click (or Enter) opens and closes.
+function sortableTable(columns, rows, sortIndex, detail) {
   let index = sortIndex;
   let descending = true;
+  const open = new Set();
   const body = el("tbody");
   const heads = columns.map((column, i) => el("th", {
+    scope: "col",
     "data-sort": column.sort === false ? null : "",
     onclick: column.sort === false ? null : () => {
       descending = index === i ? !descending : true;
@@ -91,16 +48,49 @@ function sortableTable(columns, rows, sortIndex) {
       return descending ? -order : order;
     });
     heads.forEach((head, i) => head.setAttribute("aria-sort", i === index ? (descending ? "descending" : "ascending") : "none"));
-    body.replaceChildren(...sorted.map((row) => el("tr", {},
-      columns.map((column) => el("td", {}, column.render ? column.render(row) : column.value(row))))));
+    body.replaceChildren(...sorted.flatMap((row, position) => {
+      const key = detail ? detail.key(row) : position;
+      const line = el("tr", {
+        class: detail ? `expandable ${open.has(key) ? "open" : ""}` : "",
+        tabindex: detail ? "0" : null,
+        "aria-expanded": detail ? String(open.has(key)) : null,
+        onclick: detail ? () => toggle(key) : null,
+        onkeydown: detail ? (event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          toggle(key);
+        } : null,
+      }, columns.map((column) => el("td", {}, column.render ? column.render(row) : column.value(row))));
+      return detail && open.has(key) ? [line, el("tr", { class: "detail-row" }, el("td", { colspan: columns.length }, detail.render(row)))] : [line];
+    }));
+  }
+
+  function toggle(key) {
+    if (open.has(key)) open.delete(key);
+    else open.add(key);
+    draw();
   }
 
   draw();
   return el("div", { class: "table-wrap" }, el("table", {}, el("thead", {}, el("tr", {}, heads)), body));
 }
 
-function who(account, hero) {
-  return el("span", { class: "who" }, heroIcon(hero), playerName(account));
+// Runs, newest first, each linking to its detail page.
+function runList(rows, showPlayer = true) {
+  return el("table", { class: "run-list" },
+    el("thead", {}, el("tr", {}, ["日期", showPlayer && "选手", "难度", "英雄", "结果", "伤害", "首领伤害", "承受伤害", "最夯分", ""].filter((label) => label !== false).map((label) => el("th", {}, label)))),
+    el("tbody", {}, [...rows].sort((a, b) => runsById.get(b.m).t - runsById.get(a.m).t).map((row) => {
+      const run = runsById.get(row.m);
+      return el("tr", {},
+        el("td", {}, day(run.t)),
+        showPlayer ? el("td", {}, playerName(row.a)) : null,
+        el("td", {}, el("span", { class: "level-tag" }, levelName(run.lvl))),
+        el("td", {}, el("span", { class: "who" }, heroIcon(row.h), heroName(row.h))),
+        el("td", { class: run.won ? "won" : "lost" }, resultText(run)),
+        el("td", {}, fmt(row.dmg)), el("td", {}, fmt(row.boss)), el("td", {}, fmt(row.taken)),
+        el("td", {}, row.score.toFixed(1)),
+        el("td", {}, el("a", { class: "detail-link", href: runHref(row.m) }, "对局详情 →")));
+    })));
 }
 
 // ---------- filtering ----------
@@ -136,107 +126,98 @@ function best(items, value, lowest = false) {
   return top;
 }
 
-// ---------- 之最 ----------
+// ---------- 奇境纪录 ----------
 
 const DATA_RECORDS = [
-  ["最多伤害", (row) => row.dmg, "结算第一行的伤害"],
-  ["最多首领伤害", (row) => row.boss],
-  ["最多最终首领伤害", (row) => row.final, `对${name("boss", FINAL_BOSS)}`],
-  ["最多承受伤害", (row) => row.taken],
-  ["最多治疗", (row) => row.heal],
-  ["最多击杀", kills, "小兵 + 队长 + 精英"],
-  ["最多召唤物伤害", (row) => row.unit],
-  ["最高最夯分", (row) => row.score],
+  ["单局最高伤害", (row) => row.dmg, "结算第一行的伤害"],
+  ["单局最高首领伤害", (row) => row.boss],
+  ["单局最高终局首领伤害", (row) => row.final, `对${name("boss", FINAL_BOSS)}`],
+  ["单局最多承受伤害", (row) => row.taken],
+  ["单局最多治疗", (row) => row.heal],
+  ["单局最多击杀", kills, "小兵 + 队长 + 精英"],
+  ["单局最高召唤物伤害", (row) => row.unit],
+  ["单局最高最夯分", (row) => row.score],
 ];
 
 function recordCard({ label, value, row, portrait, kind = "", note }) {
   const run = runsById.get(row.m);
-  return el("button", { type: "button", class: `record-card ${kind}`, onclick: () => openRun(row.m) },
+  return el("a", { class: `record-card ${kind}`, href: runHref(row.m) },
     portrait,
     el("span", { class: "record-label" }, label),
     el("strong", {}, value),
     el("span", { class: "record-who" }, `${playerName(row.a)} · ${heroName(row.h)}`),
-    el("small", {}, [levelName(run.lvl), run.won ? "通关" : `止步第 ${run.rounds} 关`, date(run.t), note].filter(Boolean).join(" · ")));
+    el("small", {}, [levelName(run.lvl), resultText(run), day(run.t), note].filter(Boolean).join(" · ")));
 }
 
-function heroPortrait(id) {
-  return el("img", { class: "portrait hero", src: heroSrc(id), alt: "", loading: "lazy" });
-}
+const heroPortrait = (id) => el("img", { class: "portrait hero", src: heroSrc(id), alt: "", loading: "lazy" });
 
 function renderRecords(view) {
   const rows = visibleRows();
   const runs = visibleRuns();
-  view.append(heading("RECORDS", "之最", "数据之最按单局数值取最高；英雄之最取每个英雄最夯分最高的一局。只统计光荣榜名单里的选手。"));
-  if (!rows.length) return view.append(el("p", { class: "empty" }, "这个筛选下还没有对局。"));
+  view.append(heading("HALL OF RECORDS", "奇境纪录", "单局纪录取所有光荣榜选手的单局最高值；英雄巅峰取每个英雄最夯分最高的一局。点卡片看那一局的完整结算。"));
+  if (!rows.length) return view.append(empty());
 
-  view.append(el("h3", {}, "数据之最"));
-  view.append(el("div", { class: "record-grid" }, DATA_RECORDS.map(([label, value, note]) => {
-    const top = best(rows, value);
-    return top && recordCard({ label, value: fmt(top.score), row: top.item, portrait: heroPortrait(top.item.h), note });
-  })));
+  view.append(el("h3", {}, "单局纪录"),
+    el("div", { class: "record-grid" }, DATA_RECORDS.map(([label, value, note]) => {
+      const top = best(rows, value);
+      return top && recordCard({ label, value: fmt(top.score), row: top.item, portrait: heroPortrait(top.item.h), note });
+    })));
 
-  const bosses = Object.keys(names.names?.boss ?? {}).sort((a, b) => (a === FINAL_BOSS) - (b === FINAL_BOSS) || a.localeCompare(b));
-  view.append(el("h3", {}, "首领之最"));
-  view.append(el("div", { class: "record-grid" }, bosses.map((boss) => {
-    const top = best(rows, (row) => row.bosses?.[boss]);
-    return top && recordCard({
-      label: `对${name("boss", boss)}伤害`, value: fmt(top.score), row: top.item, kind: "boss",
-      portrait: icon("boss", boss, { class: "portrait" }) ?? heroPortrait(top.item.h),
-    });
-  })));
+  const bosses = Object.keys(data.names.names?.boss ?? {}).sort((a, b) => (a === FINAL_BOSS) - (b === FINAL_BOSS) || a.localeCompare(b));
+  view.append(el("h3", {}, "首领克星"),
+    el("div", { class: "record-grid" }, bosses.map((boss) => {
+      const top = best(rows, (row) => row.bosses?.[boss]);
+      return top && recordCard({
+        label: `对${name("boss", boss)}伤害`, value: fmt(top.score), row: top.item, kind: "boss",
+        portrait: icon("boss", boss, { class: "portrait" }) ?? heroPortrait(top.item.h),
+      });
+    })));
 
   const clears = groupBy(runs.filter((run) => run.won), (run) => run.lvl);
   if (clears.size) {
-    view.append(el("h3", {}, "最快通关"));
-    view.append(el("div", { class: "record-grid" }, [...clears].sort(([a], [b]) => b - a).map(([level, won]) => {
-      const fastest = best(won, (run) => run.time, true);
-      const members = stats.rows.filter((row) => row.m === fastest.item.m);
-      const lead = members.reduce((a, b) => (b.score > a.score ? b : a));
-      return recordCard({
-        label: `${levelName(level)} 最快通关`, value: clock(fastest.score), row: lead,
-        portrait: heroPortrait(lead.h), note: members.length > 1 ? `${members.length} 名榜单选手` : null,
-      });
-    })));
+    view.append(el("h3", {}, "最快通关"),
+      el("div", { class: "record-grid" }, [...clears].sort(([a], [b]) => b - a).map(([level, won]) => {
+        const fastest = best(won, (run) => run.time, true);
+        const members = stats.rows.filter((row) => row.m === fastest.item.m);
+        const lead = members.reduce((a, b) => (b.score > a.score ? b : a));
+        return recordCard({
+          label: `${levelName(level)} 最快通关`, value: clock(fastest.score), row: lead,
+          portrait: heroPortrait(lead.h), note: members.length > 1 ? `${members.length} 名榜单选手` : null,
+        });
+      })));
   }
 
-  const byHero = groupBy(rows, (row) => row.h);
-  view.append(el("h3", {}, "英雄之最 · 最夯"));
-  view.append(el("p", { class: "caption" },
-    `最夯分 = 队内表现 × 难度 × 结果。队内表现按首领伤害 35%、伤害 30%、存活 15%、击杀 10%、治疗 10% 的队内占比加权，四人平分为 100；难度每级 +${stats.score.level_step * 100}%；未通关按走到的关卡折算（最低 50%）。`));
-  const heroBest = [...byHero].map(([hero, items]) => ({ hero, top: best(items, (row) => row.score), count: items.length }))
+  const heroBest = [...groupBy(rows, (row) => row.h)].map(([hero, items]) => ({ hero, top: best(items, (row) => row.score), count: items.length }))
     .filter((entry) => entry.top).sort((a, b) => b.top.score - a.top.score);
-  view.append(el("div", { class: "record-grid" }, heroBest.map(({ hero, top, count }) => recordCard({
-    label: `最夯${heroName(hero)}`, value: top.score.toFixed(1), row: top.item, kind: "hero-best",
-    portrait: heroPortrait(hero), note: `共 ${count} 局`,
-  }))));
+  view.append(el("h3", {}, "英雄巅峰"),
+    el("p", { class: "caption" },
+      `最夯分 = 队内表现 × 难度 × 结果。队内表现按首领伤害 35%、伤害 30%、存活 15%、击杀 10%、治疗 10% 的队内占比加权，四人平分为 100；难度每级 +${stats.score.level_step * 100}%；未通关按走到的关卡折算（最低 50%）。`),
+    el("div", { class: "record-grid" }, heroBest.map(({ hero, top, count }) => recordCard({
+      label: `最夯${heroName(hero)}`, value: top.score.toFixed(1), row: top.item, kind: "hero-best",
+      portrait: heroPortrait(hero), note: `${count} 局`,
+    }))));
 
   const titled = rows.flatMap((row) => row.titles.map((title) => ({ title, row })));
   if (titled.length) {
-    view.append(el("h3", {}, "官方称号"));
-    const byTitle = [...groupBy(titled, (entry) => entry.title)].sort((a, b) => b[1].length - a[1].length);
-    view.append(el("div", { class: "record-grid" }, byTitle.map(([title, entries]) => {
-      const byPlayer = [...groupBy(entries, (entry) => entry.row.a)].sort((a, b) => b[1].length - a[1].length);
-      const [account, mine] = byPlayer[0];
-      const last = mine[mine.length - 1].row;
-      return el("div", { class: "record-card" },
-        heroPortrait(last.h),
-        el("span", { class: "record-label" }, name("accolade", title)),
-        el("strong", {}, `${mine.length} 次`),
-        el("span", { class: "record-who" }, playerName(account)),
-        el("small", {}, `全员共获得 ${entries.length} 次`));
-    })));
+    view.append(el("h3", {}, "称号收藏家"),
+      el("p", { class: "caption" }, "游戏结算时颁发的官方称号，列出获得次数最多的选手；卡片打开他最近一次获得的那局。"),
+      el("div", { class: "record-grid" }, [...groupBy(titled, (entry) => entry.title)].sort((a, b) => b[1].length - a[1].length).map(([title, entries]) => {
+        const [, mine] = [...groupBy(entries, (entry) => entry.row.a)].sort((a, b) => b[1].length - a[1].length)[0];
+        const latest = mine.reduce((a, b) => (runsById.get(b.row.m).t > runsById.get(a.row.m).t ? b : a)).row;
+        return recordCard({ label: name("accolade", title), value: `${mine.length} 次`, row: latest,
+          portrait: heroPortrait(latest.h), kind: "title", note: `全员共 ${entries.length} 次` });
+      })));
   }
 }
 
-// ---------- 难度通关榜 ----------
+// ---------- 难度通关榜 / 选手 ----------
 
 function playerSummaries(rows) {
   return [...groupBy(rows, (row) => row.a)].map(([account, items]) => {
-    const runs = items.map((row) => runsById.get(row.m));
-    const cleared = runs.filter((run) => run.won);
-    const heroes = [...groupBy(items, (row) => row.h)].sort((a, b) => b[1].length - a[1].length).map(([hero]) => hero);
+    const cleared = items.map((row) => runsById.get(row.m)).filter((run) => run.won);
     return {
-      account, items, runs, heroes,
+      account, items,
+      heroes: [...groupBy(items, (row) => row.h)].sort((a, b) => b[1].length - a[1].length).map(([hero]) => hero),
       games: items.length,
       clears: cleared.length,
       top: cleared.length ? Math.max(...cleared.map((run) => run.lvl)) : null,
@@ -246,55 +227,60 @@ function playerSummaries(rows) {
   });
 }
 
+const chevron = () => el("span", { class: "chevron", "aria-hidden": "true" }, "▸");
+const playerDetail = { key: (player) => player.account, render: (player) => runList(player.items, false) };
+const playerCell = (player) => el("span", { class: "who" }, chevron(), heroIcon(player.heroes[0]), playerName(player.account));
+
 function renderClears(view) {
-  view.append(heading("CLEARS", "难度通关榜", "按最高通关难度排名，其次按通关次数。"));
+  view.append(heading("CLEARS", "难度通关榜", "按最高通关难度排名，其次按通关次数。点选手展开他的每一局。"));
   const players = playerSummaries(visibleRows());
-  if (!players.length) return view.append(el("p", { class: "empty" }, "这个筛选下还没有对局。"));
+  if (!players.length) return view.append(empty());
   const rank = (player) => (player.top ?? -1) * 10000 + player.clears;
   view.append(sortableTable([
-    { label: "选手", value: (p) => playerName(p.account), render: (p) => who(p.account, p.heroes[0]) },
+    { label: "选手", value: (p) => playerName(p.account), render: playerCell },
     { label: "最高通关", value: rank, render: (p) => (p.top == null ? el("span", { class: "dim" }, "—") : el("span", { class: "level-tag" }, levelName(p.top))) },
-    ...[...levels].reverse().map((level) => ({ label: levelName(level), value: (p) => p.perLevel[level] })),
+    ...[...levels].reverse().map((level) => ({ label: levelName(level), value: (p) => p.perLevel[level], render: (p) => p.perLevel[level] || el("span", { class: "dim" }, "·") })),
     { label: "通关", value: (p) => p.clears },
     { label: "局数", value: (p) => p.games },
     { label: "通关率", value: (p) => p.clears / p.games, render: (p) => pct(p.clears / p.games) },
     { label: "最佳最夯分", value: (p) => p.bestScore, render: (p) => p.bestScore.toFixed(1) },
-  ], players, 1));
+  ], players, 1, playerDetail));
 }
 
-// ---------- 选手 ----------
-
 function renderPlayers(view) {
-  view.append(heading("PLAYERS", "选手", "场均数值；点表头排序。"));
+  view.append(heading("PLAYERS", "选手", "场均数值；点表头排序，点选手展开他的每一局。"));
   const players = playerSummaries(visibleRows());
-  if (!players.length) return view.append(el("p", { class: "empty" }, "这个筛选下还没有对局。"));
+  if (!players.length) return view.append(empty());
+  const avg = (key, digits = 0) => ({
+    value: (p) => mean(p.items, key),
+    render: (p) => (digits ? mean(p.items, key).toFixed(digits) : fmt(mean(p.items, key))),
+  });
   view.append(sortableTable([
-    { label: "选手", value: (p) => playerName(p.account), render: (p) => playerName(p.account) },
+    { label: "选手", value: (p) => playerName(p.account), render: playerCell },
     { label: "常用英雄", value: (p) => p.heroes.length, render: (p) => el("span", { class: "hero-icons" }, p.heroes.slice(0, 4).map((hero) => heroIcon(hero))), sort: false },
     { label: "局数", value: (p) => p.games },
     { label: "通关率", value: (p) => p.clears / p.games, render: (p) => pct(p.clears / p.games) },
-    { label: "场均伤害", value: (p) => mean(p.items, (row) => row.dmg), render: (p) => fmt(mean(p.items, (row) => row.dmg)) },
-    { label: "场均首领伤害", value: (p) => mean(p.items, (row) => row.boss), render: (p) => fmt(mean(p.items, (row) => row.boss)) },
-    { label: "场均承受伤害", value: (p) => mean(p.items, (row) => row.taken), render: (p) => fmt(mean(p.items, (row) => row.taken)) },
-    { label: "场均治疗", value: (p) => mean(p.items, (row) => row.heal), render: (p) => fmt(mean(p.items, (row) => row.heal)) },
-    { label: "场均死亡", value: (p) => mean(p.items, (row) => row.d), render: (p) => mean(p.items, (row) => row.d).toFixed(1) },
-    { label: "场均最夯分", value: (p) => mean(p.items, (row) => row.score), render: (p) => mean(p.items, (row) => row.score).toFixed(1) },
+    { label: "场均伤害", ...avg((row) => row.dmg) },
+    { label: "场均首领伤害", ...avg((row) => row.boss) },
+    { label: "场均承受伤害", ...avg((row) => row.taken) },
+    { label: "场均治疗", ...avg((row) => row.heal) },
+    { label: "场均死亡", ...avg((row) => row.d, 1) },
+    { label: "场均最夯分", ...avg((row) => row.score, 1) },
     { label: "称号", value: (p) => p.items.reduce((sum, row) => sum + row.titles.length, 0) },
-  ], players, 2));
+  ], players, 2, playerDetail));
 }
 
 // ---------- 英雄 ----------
 
 function renderHeroes(view) {
-  view.append(heading("HEROES", "英雄", "光荣榜选手使用每个英雄的表现。"));
+  view.append(heading("HEROES", "英雄", "光荣榜选手使用每个英雄的表现；点英雄展开所有对局。"));
   const rows = visibleRows();
-  if (!rows.length) return view.append(el("p", { class: "empty" }, "这个筛选下还没有对局。"));
-  const heroes = [...groupBy(rows, (row) => row.h)].map(([hero, items]) => {
-    const top = best(items, (row) => row.score);
-    return { hero, items, top: top.item, won: items.filter((row) => runsById.get(row.m).won).length };
-  });
+  if (!rows.length) return view.append(empty());
+  const heroes = [...groupBy(rows, (row) => row.h)].map(([hero, items]) => ({
+    hero, items, top: best(items, (row) => row.score).item, won: items.filter((row) => runsById.get(row.m).won).length,
+  }));
   view.append(sortableTable([
-    { label: "英雄", value: (h) => heroName(h.hero), render: (h) => el("span", { class: "who" }, heroIcon(h.hero), heroName(h.hero)) },
+    { label: "英雄", value: (h) => heroName(h.hero), render: (h) => el("span", { class: "who" }, chevron(), heroIcon(h.hero), heroName(h.hero)) },
     { label: "局数", value: (h) => h.items.length },
     { label: "选手数", value: (h) => new Set(h.items.map((row) => row.a)).size },
     { label: "通关率", value: (h) => h.won / h.items.length, render: (h) => pct(h.won / h.items.length) },
@@ -302,23 +288,26 @@ function renderHeroes(view) {
     { label: "场均首领伤害", value: (h) => mean(h.items, (row) => row.boss), render: (h) => fmt(mean(h.items, (row) => row.boss)) },
     { label: "场均承受伤害", value: (h) => mean(h.items, (row) => row.taken), render: (h) => fmt(mean(h.items, (row) => row.taken)) },
     { label: "场均最夯分", value: (h) => mean(h.items, (row) => row.score), render: (h) => mean(h.items, (row) => row.score).toFixed(1) },
-    { label: "最夯", value: (h) => h.top.score, render: (h) => el("a", { href: `#run=${h.top.m}` }, `${playerName(h.top.a)} ${h.top.score.toFixed(1)}`) },
-  ], heroes, 1));
+    { label: "最夯", value: (h) => h.top.score, render: (h) => `${playerName(h.top.a)} ${h.top.score.toFixed(1)}` },
+  ], heroes, 1, { key: (h) => h.hero, render: (h) => runList(h.items) }));
 }
 
 // ---------- 装备·强化·纪念品 ----------
 
-function rateList(kind, counts, total, extra) {
+// entries: key -> {count, label, badge?}; line(key, entry) draws the second line.
+function rateList(kind, counts, total, line) {
   const entries = [...counts].sort((a, b) => b[1].count - a[1].count);
-  const list = el("ol", { class: `rate-list ${kind}` });
-  let shown = TOP;
+  const list = el("ol", { class: "rate-list" });
   const button = el("button", { type: "button", class: "more" });
+  let shown = TOP;
 
   function draw() {
     list.replaceChildren(...entries.slice(0, shown).map(([key, entry]) => el("li", { style: `--rate:${(entry.count / total) * 100}%` },
-      kind === "affix" ? el("span", { class: `badge ${entry.cls}` }, entry.badge) : icon(kind === "souv" ? "souvenir" : "item", key, { class: "item-icon" }) ?? el("span"),
-      el("span", { class: "name", title: key }, entry.label),
-      el("span", { class: "rate" }, pct(entry.count / total), el("small", {}, `${entry.count}`), extra?.(entry)))));
+      entry.badge ?? icon(kind, key, { class: "item-icon" }) ?? el("span", { class: "item-icon blank" }),
+      el("span", { class: "rate-main" },
+        el("span", { class: "name" }, entry.label),
+        line ? el("span", { class: "rate-line" }, line(key, entry)) : null),
+      el("span", { class: "rate" }, pct(entry.count / total), el("small", {}, `${entry.count} 次`)))));
     button.textContent = shown < entries.length ? `展开全部 ${entries.length} 项` : "收起";
     button.hidden = entries.length <= TOP;
   }
@@ -331,70 +320,96 @@ function rateList(kind, counts, total, extra) {
   return [list, button];
 }
 
+// The most common keys of a counter, as icons with the name on hover.
+function topIcons(kind, counter, limit = 4) {
+  return [...counter].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([key, count]) =>
+    icon(kind, key, { class: "mini-icon", title: `${name(kind, key)} ×${count}` }) ?? el("span", { class: "mini-text" }, name(kind, key)));
+}
+
+const bump = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
+const affixLabel = (key) => name("affix", key).replace(/^邪异 · /, "");
+
 function renderBuilds(view) {
-  view.append(heading("BUILDS", "装备·强化·纪念品", "最终出装中出现的比例（每名选手每局算一次）。录像只记录最后的选择，看不到当时给了哪些选项，所以这里是出现率而不是被选概率。"));
+  view.append(heading("BUILDS", "装备·强化·纪念品", "按局计算的出现率：一名选手一局里出现就算一次。录像只记录最后的选择，看不到当时给了哪些选项，所以这里是出现率而不是被选概率。"));
   const all = visibleRows();
   const heroes = [...groupBy(all, (row) => row.h)].sort((a, b) => b[1].length - a[1].length);
-  const select = el("select", {
+  view.append(el("div", { class: "filters build-filter" }, el("label", {}, "英雄 ", el("select", {
     onchange: (event) => {
       state.buildHero = event.target.value;
       render();
     },
-  }, el("option", { value: "" }, "全部英雄"), heroes.map(([hero, items]) => el("option", { value: hero, selected: String(hero) === state.buildHero }, `${heroName(hero)}（${items.length}）`)));
-  view.append(el("div", { class: "filters" }, el("label", {}, "英雄 ", select)));
+  }, el("option", { value: "" }, "全部英雄"),
+  heroes.map(([hero, items]) => el("option", { value: hero, selected: String(hero) === state.buildHero }, `${heroName(hero)}（${items.length} 局）`))))));
   const rows = state.buildHero ? all.filter((row) => String(row.h) === state.buildHero) : all;
-  if (!rows.length) return view.append(el("p", { class: "empty" }, "这个筛选下还没有对局。"));
+  if (!rows.length) return view.append(empty());
 
-  const count = (lists, label) => {
-    const counts = new Map();
-    rows.forEach((row) => new Set(lists(row)).forEach((key) => {
-      if (!counts.has(key)) counts.set(key, { count: 0, label: label(key) });
-      counts.get(key).count += 1;
-    }));
-    return counts;
+  const items = new Map(), souvenirs = new Map(), enchants = new Map(), costs = new Map();
+  const entry = (map, key, label) => {
+    if (!map.has(key)) map.set(key, { count: 0, label, carriers: { item: new Map(), souvenir: new Map() }, enchants: new Map(), levels: [] });
+    return map.get(key);
   };
-  const items = count((row) => row.items, (key) => name("item", key));
-  const souvenirs = count((row) => row.souv, (key) => name("souvenir", key));
-  const affixes = new Map();
   for (const row of rows) {
-    const seen = new Map();
-    for (const [key, level, eldritch] of row.aff) {
-      const previous = seen.get(key);
-      seen.set(key, { level: Math.max(level ?? 1, previous?.level ?? 0), eldritch: Boolean(eldritch) || previous?.eldritch });
-    }
-    for (const [key, { level, eldritch }] of seen) {
-      if (!affixes.has(key)) affixes.set(key, { count: 0, label: name("affix", key), levels: [], eldritch: 0 });
-      const entry = affixes.get(key);
-      entry.count += 1;
-      entry.levels.push(level);
-      entry.eldritch += eldritch ? 1 : 0;
+    const seen = new Set(); // each key counts once per player per run
+    const once = (map, key, label) => {
+      const target = entry(map, key, label);
+      if (!seen.has(key)) target.count += 1;
+      seen.add(key);
+      return target;
+    };
+    for (const [list, kind, counter] of [[row.items, "item", items], [row.souv, "souvenir", souvenirs]]) {
+      for (const [key, affixes] of list) {
+        const carrier = once(counter, key, name(kind, key));
+        for (const [affix, level, cost] of affixes) {
+          const isCost = isEldritchCost(affix);
+          const target = once(isCost ? costs : enchants, affix, affixLabel(affix));
+          if (!isCost) bump(carrier.enchants, affix);
+          bump(target.carriers[kind], key);
+          target.levels.push(level ?? 1);
+          if (cost) bump(once(costs, cost, affixLabel(cost)).carriers[kind], key);
+        }
+      }
     }
   }
-  for (const [key, entry] of affixes) {
-    const top = Math.max(...entry.levels);
-    entry.cls = affixClass(top, key.includes("_affix_eldritch_"));
-    entry.badge = `${top}`;
+  for (const [key, value] of [...enchants, ...costs]) {
+    const eldritch = isEldritchCost(key);
+    const top = Math.max(1, ...value.levels);
+    value.badge = el("span", { class: `badge ${levelClass(top, eldritch)}`, title: eldritch ? "邪异代价" : `出现过的最高等级 ${top}` }, eldritch ? "邪" : `${top}`);
   }
+  const carriersLine = (key, value) => [el("span", { class: "dim" }, "装在"), topIcons("item", value.carriers.item), topIcons("souvenir", value.carriers.souvenir)];
+  const enchantLine = (key, value) => (value.enchants.size
+    ? [el("span", { class: "dim" }, "常见强化"), [...value.enchants].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([affix]) => el("span", { class: "mini-text" }, affixLabel(affix)))]
+    : el("span", { class: "dim" }, "通常不带强化"));
 
+  // A souvenir's enchantments (affix_relic_<souvenir>_...) are put on other items.
+  const souvenirLine = (key, value) => {
+    const prefix = key.replace("item_dark_carnival_relic_", "item_dark_carnival_affix_relic_") + "_";
+    const own = [...enchants].filter(([affix]) => affix.startsWith(prefix)).sort((a, b) => b[1].count - a[1].count).slice(0, 2);
+    return own.length
+      ? [el("span", { class: "dim" }, "它的强化"), own.map(([affix, entry]) => el("span", { class: "mini-text" }, `${entry.label.replace(/^.+? · /, "")} ×${entry.count}`))]
+      : el("span", { class: "dim" }, "还没人强化过它");
+  };
   view.append(el("div", { class: "build-grid" },
-    el("section", {}, el("h3", {}, `装备（${items.size}）`), ...rateList("item", items, rows.length)),
-    el("section", {}, el("h3", {}, `纪念品（${souvenirs.size}）`), ...rateList("souv", souvenirs, rows.length)),
-    el("section", {}, el("h3", {}, `强化（${affixes.size}）`),
-      el("p", { class: "caption" }, "徽记数字是出现过的最高强化等级；带邪异词条的次数另计。"),
-      ...rateList("affix", affixes, rows.length, (entry) => (entry.eldritch ? el("small", { class: "won" }, `邪异 ${entry.eldritch}`) : null)))));
+    el("section", {}, el("h3", {}, `装备 · ${items.size}`), ...rateList("item", items, rows.length, enchantLine)),
+    el("section", {}, el("h3", {}, `纪念品 · ${souvenirs.size}`), ...rateList("souvenir", souvenirs, rows.length, souvenirLine)),
+    el("section", {}, el("h3", {}, `强化 · ${enchants.size}`),
+      el("p", { class: "caption" }, "徽记是出现过的最高强化等级，下面是它最常装在哪些装备上。"),
+      ...rateList("affix", enchants, rows.length, carriersLine),
+      el("h3", {}, `邪异代价 · ${costs.size}`),
+      el("p", { class: "caption" }, "邪异强化附带的负面效果。"),
+      ...rateList("affix", costs, rows.length, carriersLine))));
 }
 
 // ---------- 关卡 ----------
 
 function roomBoss(room) {
   const short = room.replace(/^combat_\d+_/, "");
-  return Object.keys(names.names?.boss ?? {}).find((boss) => boss.replace(/^npc_dota_(boss_)?/, "") === short);
+  return Object.keys(data.names.names?.boss ?? {}).find((boss) => boss.replace(/^npc_dota_(boss_)?/, "") === short);
 }
 
 function renderRooms(view) {
-  view.append(heading("ROOMS", "关卡", "每个关卡被遇到的次数、在此止步的次数和平均星级。"));
+  view.append(heading("ROOMS", "关卡", "每个关卡被遇到的次数、在此止步的次数和平均星级，按通常出现的顺序排列。"));
   const runs = visibleRuns();
-  if (!runs.length) return view.append(el("p", { class: "empty" }, "这个筛选下还没有对局。"));
+  if (!runs.length) return view.append(empty());
   const rooms = new Map();
   for (const run of runs) {
     run.rooms.forEach(([room, stars], index) => {
@@ -417,70 +432,13 @@ function renderRooms(view) {
       el("small", {},
         `遇到 ${entry.seen} 次`,
         entry.ended ? el("span", { class: "lost" }, ` · 止步 ${entry.ended}`) : null,
-        entry.stars.length ? el("span", { class: "stars" }, ` · ${"★".repeat(Math.round(stars))} ${stars.toFixed(1)}`) : null));
+        entry.stars.length ? el("span", { class: "stars" }, ` · ★ ${stars.toFixed(1)}`) : null));
   };
   view.append(el("h3", {}, "战斗关卡"),
     el("div", { class: "room-grid" }, sorted.filter(([room]) => !room.startsWith("bonus_")).map(card)),
     el("h3", {}, "奖励关卡"),
     el("div", { class: "room-grid" }, sorted.filter(([room]) => room.startsWith("bonus_")).map(card)));
 }
-
-// ---------- run dialog ----------
-
-const dialog = document.getElementById("runDialog");
-
-function openRun(matchId) {
-  const run = runsById.get(Number(matchId));
-  if (!run) return;
-  if (location.hash !== `#run=${run.m}`) history.replaceState(null, "", `#run=${run.m}`);
-  const members = new Map(stats.rows.filter((row) => row.m === run.m).map((row) => [row.p, row]));
-  dialog.replaceChildren(
-    el("header", { class: "run-head" },
-      el("h2", {}, levelName(run.lvl)),
-      el("span", { class: run.won ? "won" : "lost" }, run.won ? "通关" : `止步第 ${run.rounds} 关 · ${name("room", run.end)}`),
-      el("span", { class: "dim" }, `${clock(run.time)} · ${new Date(run.t * 1000).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })}`),
-      el("a", { href: `https://www.opendota.com/matches/${run.m}`, target: "_blank", rel: "noopener" }, `#${run.m}`),
-      el("button", { type: "button", class: "close", "aria-label": "关闭", onclick: () => dialog.close() }, "✕")),
-    el("div", { class: "run-body" },
-      el("div", { class: "rooms-strip" }, run.rooms.map(([room, stars], index) => el("span", {
-        class: [room.startsWith("bonus_") && "bonus", !run.won && index === run.rooms.length - 1 && "final-room"].filter(Boolean).join(" "),
-        title: room,
-      }, `${index + 1}. ${name("room", room)}${stars > 0 ? ` ${"★".repeat(stars)}` : ""}`))),
-      el("div", { class: "player-cards" }, run.team.map(([account, hero], slot) => {
-        const row = members.get(slot);
-        if (!row) {
-          return el("article", { class: "player-card stranger" },
-            el("header", {}, el("img", { src: heroSrc(hero), alt: "" }), el("strong", {}, heroName(hero)), el("span", { class: "dim" }, "非榜单选手")));
-        }
-        return el("article", { class: "player-card" },
-          el("header", {}, el("img", { src: heroSrc(hero), alt: "" }),
-            el("div", {}, el("strong", {}, playerName(account)), el("div", { class: "dim" }, heroName(hero))),
-            el("span", { class: "score", title: "最夯分" }, row.score.toFixed(1))),
-          el("div", { class: "num-grid" }, [
-            ["伤害", fmt(row.dmg)], ["首领伤害", fmt(row.boss)], ["承受伤害", fmt(row.taken)], ["治疗", fmt(row.heal)],
-            ["击杀", fmt(kills(row))], ["召唤物伤害", fmt(row.unit)], ["最终首领", fmt(row.final)], ["死亡", row.d],
-          ].map(([label, value]) => el("div", {}, el("span", {}, label), el("b", {}, value)))),
-          el("div", { class: "loadout" },
-            row.items.map((key) => icon("item", key) ?? el("span", { class: "affix" }, name("item", key))),
-            row.souv.map((key) => icon("souvenir", key, { class: "souv" }) ?? el("span", { class: "affix" }, name("souvenir", key)))),
-          el("div", { class: "affixes" }, row.aff.map(([key, level, eldritch]) => el("span", {
-            class: `affix ${affixClass(level, key.includes("_affix_eldritch_"))}`, title: eldritch ? `${key}\n${name("affix", eldritch)}` : key,
-          }, `${name("affix", key)} ${level ?? ""}`, eldritch ? el("span", { class: "won" }, " ✦邪异") : null))),
-          row.titles.length ? el("div", { class: "titles" }, row.titles.map((title) => el("span", {}, name("accolade", title)))) : null);
-      }))));
-  if (!dialog.open) dialog.showModal();
-}
-
-dialog.addEventListener("close", () => {
-  if (location.hash.startsWith("#run=")) history.replaceState(null, "", location.pathname + location.search);
-});
-dialog.addEventListener("click", (event) => {
-  if (event.target === dialog) dialog.close();
-});
-window.addEventListener("hashchange", () => {
-  const match = location.hash.match(/^#run=(\d+)/);
-  if (match) openRun(match[1]);
-});
 
 // ---------- page ----------
 
@@ -494,10 +452,21 @@ function render() {
   VIEWS[state.tab](view);
 }
 
+// The open tab is kept in the address, so going back from a run page returns to it.
+function readHash() {
+  const tab = location.hash.slice(1);
+  state.tab = TABS.includes(tab) ? tab : "records";
+}
+
 document.querySelectorAll("[role=tab]").forEach((tab) => tab.addEventListener("click", () => {
+  history.replaceState(null, "", `#${tab.dataset.tab}`);
   state.tab = tab.dataset.tab;
   render();
 }));
+window.addEventListener("hashchange", () => {
+  readHash();
+  render();
+});
 document.getElementById("levelChips").append(...[null, ...levels].map((level) => el("button", {
   type: "button", "data-level": String(level),
   onclick: () => {
@@ -519,6 +488,5 @@ document.getElementById("heroStats").append(...[
 ].map(([value, label]) => el("li", {}, el("strong", {}, String(value)), el("span", {}, label))));
 document.getElementById("generated").textContent = `更新于 ${new Date(stats.generated_at_utc).toLocaleString("zh-CN")}`;
 
+readHash();
 render();
-const initial = location.hash.match(/^#run=(\d+)/);
-if (initial) openRun(initial[1]);

@@ -66,11 +66,16 @@ def test_only_league_players_get_rows_but_strangers_count_in_the_team_shares() -
     players = {"0": {"account_id": 1, "hero_id": 2}, "1": {"account_id": 99, "hero_id": 3},
                "2": {"account_id": None, "hero_id": 4}, "3": {"account_id": 98, "hero_id": 5}}
     runs = [{"match_id": 7, "start_time": 100, "players": players,
-             "summary": summary(**{"0": player(), "1": player(hero_damage=900, boss_damage=900), "2": player(), "3": player()})},
+             "summary": summary(**{"0": player(item_list=[
+                 {"name": "item_moon_shard", "slot": 1},
+                 {"name": "item_dc_ballista", "slot": 0, "affix_list": [{"name": "affix_a", "level": 5, "eldritch_affix": "cost"}]},
+                 {"name": "item_dark_carnival_relic_x", "souvenir": 1, "slot": -1}]), "1": player(hero_damage=900, boss_damage=900), "2": player(), "3": player()})},
             {"match_id": 8, "start_time": 200, "players": {"0": {"account_id": 99, "hero_id": 3}}, "summary": summary()}]
     stats = build_stats(runs=runs, roster={1, 2}, names={"1": "甲"}, now=NOW)
     assert [run["m"] for run in stats["runs"]] == [7]
-    assert stats["runs"][0]["team"] == [[1, 2], [None, 3], [None, 4], [None, 5]]
+    assert [slot[:2] for slot in stats["runs"][0]["team"]] == [[1, 2], [None, 3], [None, 4], [None, 5]]
     assert [(row["a"], row["h"], row["titles"], row["final"]) for row in stats["rows"]] == [(1, 2, ["least_deaths"], 50)]
     assert stats["rows"][0]["perf"] < 100
     assert stats["players"] == {"1": "甲", "2": "2"}
+    assert stats["rows"][0]["items"] == [["item_dc_ballista", [["affix_a", 5, "cost"]]], ["item_moon_shard", []]]
+    assert stats["rows"][0]["souv"] == [["item_dark_carnival_relic_x", []]]

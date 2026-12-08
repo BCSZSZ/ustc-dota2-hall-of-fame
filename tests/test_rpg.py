@@ -149,6 +149,20 @@ def test_harvest_extracts_summaries_keeps_only_recent_replays_and_deletes_local_
     assert row["ascension_level"] == 2
 
 
+def test_harvest_stops_starting_downloads_when_its_time_budget_is_used(tmp_path: Path) -> None:
+    client = Responses({
+        LIST.format(1): [{"match_id": 5, "start_time": START}, {"match_id": 6, "start_time": START + 60}],
+        "/matches/5": event_match(5, url=True), "/matches/6": event_match(6, url=True, start=START + 60),
+    })
+    run(tmp_path, client, accounts=[1])
+    ticks = iter([0, 0, 61])  # budget set, first job starts, second job would start after the minute
+    result = harvest(data_dir=tmp_path, replay_dir=tmp_path / "replays", client=client, http=replay_cdn(tmp_path),
+                     now=NOW, upload=None, budget=timedelta(minutes=1), monotonic=lambda: next(ticks))
+    # The newest match goes first; the other waits for the next run.
+    assert result["summaries"] == 1
+    assert (tmp_path / "runs" / "6.json").exists() and not (tmp_path / "runs" / "5.json").exists()
+
+
 def test_expire_deletes_week_old_replays_then_their_empty_release(tmp_path: Path) -> None:
     (tmp_path / "matches.json").write_text(json.dumps({"matches": [
         {"match_id": 5, "start_time": START}, {"match_id": 6, "start_time": START + 86400}]}))
