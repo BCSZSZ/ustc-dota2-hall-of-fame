@@ -154,7 +154,7 @@ const heroPortrait = (id) => el("img", { class: "portrait hero", src: heroSrc(id
 function renderRecords(view) {
   const rows = visibleRows();
   const runs = visibleRuns();
-  view.append(heading("HALL OF RECORDS", "奇境纪录", "单局纪录取所有光荣榜选手的单局最高值；英雄巅峰取每个英雄最夯分最高的一局。点卡片看那一局的完整结算。"));
+  view.append(heading("HALL OF RECORDS", "奇境纪录", "单局纪录取所有光荣榜选手的单局最高值；英雄巅峰取每个英雄最夯分最高的一局，英雄谷底取每个英雄通关局里最夯分最低的一局。点卡片看那一局的完整结算。"));
   if (!rows.length) return view.append(empty());
 
   view.append(el("h3", {}, "单局纪录"),
@@ -196,6 +196,19 @@ function renderRecords(view) {
       label: `最夯${heroName(hero)}`, value: top.score.toFixed(1), row: top.item, kind: "hero-best",
       portrait: heroPortrait(hero), note: `${count} 局`,
     }))));
+
+  // The mirror of 英雄巅峰: each hero's cleared run with the lowest 最夯分, lowest first.
+  const heroLow = [...groupBy(rows.filter((row) => runsById.get(row.m).won), (row) => row.h)]
+    .map(([hero, items]) => ({ hero, low: best(items, (row) => row.score, true), count: items.length }))
+    .sort((a, b) => a.low.score - b.low.score);
+  if (heroLow.length) {
+    view.append(el("h3", {}, "英雄谷底"),
+      el("p", { class: "caption" }, "只看通关的局：每个英雄最夯分最低的一局，从低到高排。"),
+      el("div", { class: "record-grid" }, heroLow.map(({ hero, low, count }) => recordCard({
+        label: `最区${heroName(hero)}`, value: low.score.toFixed(1), row: low.item, kind: "hero-low",
+        portrait: heroPortrait(hero), note: `通关 ${count} 局`,
+      }))));
+  }
 
   const titled = rows.flatMap((row) => row.titles.map((title) => ({ title, row })));
   if (titled.length) {

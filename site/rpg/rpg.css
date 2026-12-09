@@ -477,6 +477,14 @@ a.record-card {
   color: #ffb3cf;
 }
 
+.record-card.hero-low {
+  border-top-color: #6f86b3;
+}
+
+.record-card.hero-low strong {
+  color: #a9bce0;
+}
+
 .record-card.boss {
   border-top-color: var(--teal-500);
 }
