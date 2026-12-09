@@ -1,6 +1,6 @@
 // 迷乱奇境英雄榜: records, boards and build rates computed from data/stats.json (see rpg_stats.py).
 import {
-  FINAL_BOSS, clock, data, dateTime, day, el, fmt, heroIcon, heroName, heroSrc, icon, isEldritchCost, levelClass, levelName,
+  FINAL_BOSS, clock, data, dateTime, day, el, fmt, heroIcon, heroName, heroSrc, icon, isEldritchCost, itemTile, levelClass, levelName,
   loadData, methodLink, name, pct, playerName, runHref,
 } from "./rpg-core.js?v=2";
 
@@ -8,8 +8,12 @@ const { stats } = await loadData(() => render());
 const TOP = 20; // rows a rate list shows before 展开全部
 const runsById = new Map(stats.runs.map((run) => [run.m, run]));
 const levels = [...new Set(stats.runs.map((run) => run.lvl))].sort((a, b) => a - b);
-const TABS = ["records", "matches", "clears", "players", "heroes", "builds", "rooms", "bonus"];
-const state = { tab: "records", level: null, wonOnly: false, buildHero: "", player: "", bonusGame: "", shown: 50 };
+const TABS = ["records", "matches", "clears", "players", "heroes", "builds", "public", "rooms", "bonus"];
+const state = {
+  tab: "records", level: null, wonOnly: false, buildHero: "", player: "", bonusGame: "", shown: 50,
+  // 全服出装: the hero shown, the score above which builds are shown in full and counted, and the latest draw.
+  publicHero: null, detailMin: 200, statsMin: 150, publicDraw: 0,
+};
 const kills = (row) => row.ck + row.cap + row.eli;
 const resultText = (run) => (run.won ? "通关" : `止步第 ${run.rounds} 关`);
 
@@ -305,8 +309,9 @@ function renderHeroes(view) {
 
 // ---------- 装备·强化·纪念品 ----------
 
-// entries: key -> {count, label, badge?}; line(key, entry) draws the second line.
-function rateList(kind, counts, total, line) {
+// entries: key -> {count, label, badge?}; line(key, entry) draws the second line; compare(key), when given, a note
+// under the rate (the rate among all builds, on 全服出装).
+function rateList(kind, counts, total, line, compare = null) {
   const entries = [...counts].sort((a, b) => b[1].count - a[1].count);
   const list = el("ol", { class: "rate-list" });
   const button = el("button", { type: "button", class: "more" });
@@ -318,7 +323,8 @@ function rateList(kind, counts, total, line) {
       el("span", { class: "rate-main" },
         el("span", { class: "name" }, entry.label),
         line ? el("span", { class: "rate-line" }, line(key, entry)) : null),
-      el("span", { class: "rate" }, pct(entry.count / total), el("small", {}, `${entry.count} 次`)))));
+      el("span", { class: "rate" }, pct(entry.count / total), el("small", {}, `${entry.count} 次`),
+        compare ? el("small", { class: "compare" }, compare(key)) : null))));
     button.textContent = shown < entries.length ? `展开全部 ${entries.length} 项` : "收起";
     button.hidden = entries.length <= TOP;
   }
@@ -353,7 +359,11 @@ function renderBuilds(view) {
   heroes.map(([hero, items]) => el("option", { value: hero, selected: String(hero) === state.buildHero }, `${heroName(hero)}（${items.length} 局）`))))));
   const rows = state.buildHero ? all.filter((row) => String(row.h) === state.buildHero) : all;
   if (!rows.length) return view.append(empty());
+  view.append(buildGrid(rows));
+}
 
+// How often each item, souvenir, enchantment and eldritch cost appears in rows (each once per player per run).
+function tally(rows) {
   const items = new Map(), souvenirs = new Map(), enchants = new Map(), costs = new Map();
   const entry = (map, key, label) => {
     if (!map.has(key)) map.set(key, { count: 0, label, carriers: { item: new Map(), souvenir: new Map() }, enchants: new Map(), levels: [] });
@@ -381,6 +391,14 @@ function renderBuilds(view) {
       }
     }
   }
+  return { items, souvenirs, enchants, costs };
+}
+
+// The four rate lists of rows. baseline (more rows of the same hero) adds each key's rate among them.
+function buildGrid(rows, baseline = null) {
+  const { items, souvenirs, enchants, costs } = tally(rows);
+  const base = baseline ? tally(baseline) : null;
+  const compare = (group) => (base ? (key) => `全部 ${pct((base[group].get(key)?.count ?? 0) / baseline.length)}` : null);
   for (const [key, value] of [...enchants, ...costs]) {
     const eldritch = isEldritchCost(key);
     const top = Math.max(1, ...value.levels);
@@ -399,13 +417,100 @@ function renderBuilds(view) {
       ? [el("span", { class: "dim" }, "它的强化"), own.map(([affix, entry]) => el("span", { class: "mini-text" }, `${entry.label.replace(/^.+? · /, "")} ×${entry.count}`))]
       : el("span", { class: "dim" }, "还没人强化过它");
   };
-  view.append(el("div", { class: "build-grid" },
-    el("section", {}, el("h3", {}, `装备 · ${items.size}`), ...rateList("item", items, rows.length, enchantLine)),
-    el("section", {}, el("h3", {}, `纪念品 · ${souvenirs.size}`), ...rateList("souvenir", souvenirs, rows.length, souvenirLine)),
+  return el("div", { class: "build-grid" },
+    el("section", {}, el("h3", {}, `装备 · ${items.size}`), ...rateList("item", items, rows.length, enchantLine, compare("items"))),
+    el("section", {}, el("h3", {}, `纪念品 · ${souvenirs.size}`), ...rateList("souvenir", souvenirs, rows.length, souvenirLine, compare("souvenirs"))),
     el("section", {}, el("h3", {}, `强化 · ${enchants.size}`),
-      ...rateList("affix", enchants, rows.length, carriersLine),
+      ...rateList("affix", enchants, rows.length, carriersLine, compare("enchants")),
       el("h3", {}, `邪异代价 · ${costs.size}`),
-      ...rateList("affix", costs, rows.length, carriersLine))));
+      ...rateList("affix", costs, rows.length, carriersLine, compare("costs"))));
+}
+
+// ---------- 全服出装 ----------
+
+// Public runs won on the top difficulty (rpg_public.py): the newest builds above one score, and the rates of the
+// builds above another, next to the rates of all the hero's builds in the window.
+const PUBLIC = "./data/public";
+const publicCache = new Map();
+const loadPublic = (path) => {
+  if (!publicCache.has(path)) {
+    publicCache.set(path, fetch(`${PUBLIC}/${path}`).then((response) => {
+      // Before the first collection there is no index: nothing collected yet.
+      if (response.status === 404 && path === "index.json") return { heroes: {} };
+      if (!response.ok) throw new Error(`${path}: ${response.status}`);
+      return response.json();
+    }).catch((error) => {
+      publicCache.delete(path);
+      throw error;
+    }));
+  }
+  return publicCache.get(path);
+};
+const DETAIL_CARDS = 5;
+
+function publicCard(row, hero) {
+  return el("article", { class: "loadout-card stranger" },
+    el("header", {},
+      el("img", { class: "loadout-portrait", src: heroSrc(hero), alt: "" }),
+      el("div", {}, el("h3", {}, "路人"), el("span", { class: "dim" }, `${heroName(hero)} · ${dateTime(row.t)}`)),
+      el("span", { class: "score-badge", title: "最夯分" }, row.score.toFixed(1))),
+    row.titles.length ? el("div", { class: "titles" }, row.titles.map((title) => el("span", {}, name("accolade", title)))) : null,
+    el("h4", {}, "装备与强化"),
+    el("div", { class: "item-grid" },
+      row.items.map(([key, affixes]) => itemTile(key, affixes)),
+      row.souv.map(([key, affixes]) => itemTile(key, affixes, true))));
+}
+
+function scoreInput(label, key) {
+  return el("label", {}, label, el("input", {
+    type: "number", min: "0", max: "400", step: "10", value: String(state[key]), class: "score-input",
+    onchange: (event) => {
+      const value = Number(event.target.value);
+      if (Number.isFinite(value) && value >= 0) state[key] = value;
+      render();
+    },
+  }));
+}
+
+function renderPublic(view) {
+  view.append(heading("PUBLIC BUILDS", "全服出装", "public"));
+  const body = el("div", {}, el("p", { class: "empty" }, "正在读取全服对局……"));
+  view.append(body);
+  const drawn = ++state.publicDraw; // a later render replaces this one
+  loadPublic("index.json").then(async (index) => {
+    const heroes = Object.entries(index.heroes).map(([hero, count]) => [Number(hero), count]).sort((a, b) => b[1] - a[1]);
+    if (!heroes.length) {
+      if (drawn === state.publicDraw) body.replaceChildren(el("p", { class: "empty" }, "全服对局还在收集，过几个小时再来看看。"));
+      return;
+    }
+    if (!heroes.some(([hero]) => hero === state.publicHero)) state.publicHero = heroes[0][0];
+    const hero = state.publicHero;
+    const { rows } = await loadPublic(`heroes/${hero}.json`);
+    if (drawn !== state.publicDraw) return;
+    const details = rows.filter((row) => row.score >= state.detailMin).slice(0, DETAIL_CARDS);
+    const counted = rows.filter((row) => row.score >= state.statsMin);
+    body.replaceChildren(
+      el("p", { class: "dim" }, `全服公开对局里${levelName(index.level)}难度通关的最近 ${index.runs} 局`,
+        index.first ? `（${day(index.first)}–${day(index.last)}）` : "", `，每局 4 名路人；每小时更新，最多保留 ${index.window} 局。`),
+      el("div", { class: "public-heroes", role: "list" }, heroes.map(([id, count]) => el("button", {
+        type: "button", role: "listitem", class: id === hero ? "active" : "", title: `${heroName(id)} · ${count} 条出装`,
+        onclick: () => {
+          state.publicHero = id;
+          render();
+        },
+      }, el("img", { src: heroSrc(id), alt: heroName(id), loading: "lazy" }), el("small", {}, String(count))))),
+      el("div", { class: "filters public-filters" },
+        el("strong", {}, heroName(hero)), el("span", { class: "dim" }, `${rows.length} 条出装`),
+        scoreInput("详情最夯分 ≥ ", "detailMin"), scoreInput("统计最夯分 ≥ ", "statsMin")),
+      el("h3", {}, `最近的高分出装 · ${details.length}`),
+      details.length ? el("div", { class: "public-cards" }, details.map((row) => publicCard(row, hero)))
+        : el("p", { class: "empty" }, `还没有最夯分 ${state.detailMin} 以上的${heroName(hero)}。`),
+      el("h3", {}, `出装统计 · 最夯分 ${state.statsMin} 以上 ${counted.length} 条（全部 ${rows.length} 条）`),
+      counted.length ? buildGrid(counted, rows) : el("p", { class: "empty" }, "这个分数以上还没有出装。"));
+  }).catch((error) => {
+    console.error(error);
+    if (drawn === state.publicDraw) body.replaceChildren(el("p", { class: "empty" }, "全服出装数据读取失败，请稍后刷新。"));
+  });
 }
 
 // ---------- 关卡 ----------
@@ -580,12 +685,14 @@ function renderMatches(view) {
 
 // ---------- page ----------
 
-const VIEWS = { bonus: renderBonus, records: renderRecords, matches: renderMatches, clears: renderClears, players: renderPlayers, heroes: renderHeroes, builds: renderBuilds, rooms: renderRooms };
+const VIEWS = { bonus: renderBonus, records: renderRecords, matches: renderMatches, clears: renderClears, players: renderPlayers, heroes: renderHeroes, builds: renderBuilds, public: renderPublic, rooms: renderRooms };
 const view = document.getElementById("view");
 
 function render() {
   document.querySelectorAll("[role=tab]").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.tab === state.tab)));
   document.querySelectorAll("#levelChips button").forEach((chip) => chip.classList.toggle("active", String(state.level) === chip.dataset.level));
+  // The difficulty and result filters are the roster's; 全服出装 has its own.
+  document.getElementById("rosterFilters").hidden = state.tab === "public";
   view.replaceChildren();
   VIEWS[state.tab](view);
 }

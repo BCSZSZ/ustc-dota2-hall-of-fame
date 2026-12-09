@@ -119,3 +119,18 @@ def test_bonus_rounds_carry_what_each_player_picked_up_by_round_number() -> None
                "players": {"0": {"gold": None, "tomes": 3, "lives": 1}, "1": {"gold": None, "tomes": 6, "lives": 0}}}]
     assert bonus_gold(rooms, "0", played) == [["bonus_player_battle", 3900, 1, 1278, 0, 0],
                                               ["bonus_hero_cannonball", 2000, 0, None, 3, 1]]
+
+
+def test_public_builds_get_names_and_icons_too(tmp_path) -> None:
+    import json
+
+    from rpg_stats import public_keys
+
+    runs = tmp_path / "public" / "runs"
+    runs.mkdir(parents=True)
+    (runs / "1.json").write_text(json.dumps({"m": 1, "players": [{
+        "titles": ["most_healing"], "items": [["item_a", [["affix_x", 2, "cost_y"]]]],
+        "souv": [["item_dark_carnival_relic_z", []]]}]}), encoding="utf-8")
+    keys = public_keys(tmp_path, used_keys([]))
+    assert keys["item"] == {"item_a"} and keys["souvenir"] == {"item_dark_carnival_relic_z"}
+    assert keys["affix"] == {"affix_x", "cost_y"} and keys["accolade"] == {"most_healing"}

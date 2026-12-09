@@ -162,6 +162,21 @@ def used_keys(runs: list[dict[str, Any]]) -> dict[str, set[str]]:
     return keys
 
 
+def public_keys(data_dir: Path, keys: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Add the keys of the 全服出装 builds (rpg_public.py: public/runs) so they get names and icons too."""
+    for path in (data_dir / "public" / "runs").glob("*.json"):
+        for player in _read(path).get("players", []):
+            keys["accolade"].update(player.get("titles") or [])
+            for kind, loadouts in (("item", player.get("items") or []), ("souvenir", player.get("souv") or [])):
+                for item, affixes in loadouts:
+                    keys[kind].add(item)
+                    for affix, _, cost in affixes:
+                        keys["affix"].add(affix)
+                        if cost:
+                            keys["affix"].add(cost)
+    return keys
+
+
 def build_names(table: dict[str, str], keys: dict[str, set[str]]) -> dict[str, dict[str, str]]:
     """Chinese name per key; a key without one falls back to a readable form of its ID."""
     def name(kind: str, key: str) -> str | None:
@@ -397,7 +412,7 @@ def load_runs(data_dir: Path) -> list[dict[str, Any]]:
 def refresh(*, site: Path, http: httpx.Client, now: datetime) -> dict[str, int]:
     data_dir, image_dir = site / "rpg" / "data", site / "rpg" / "img"
     runs = load_runs(data_dir)
-    keys = used_keys(runs)
+    keys = public_keys(data_dir, used_keys(runs))
     previous = _read(data_dir / "names.json")
     known = all(key in previous.get("names", {}).get(kind, {}) for kind, values in keys.items() for key in values)
     fresh = previous.get("generated_at_utc") and now - datetime.fromisoformat(previous["generated_at_utc"]) < NAMES_MAX_AGE
