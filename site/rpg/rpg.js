@@ -187,8 +187,11 @@ function renderRecords(view) {
       })));
   }
 
+  // 英雄巅峰 and 英雄谷底 list heroes in one fixed order (Chinese name), so a hero sits in the same place in both;
+  // each card only compares the hero with itself.
+  const byHero = (a, b) => heroName(a.hero).localeCompare(heroName(b.hero), "zh-Hans-CN");
   const heroBest = [...groupBy(rows, (row) => row.h)].map(([hero, items]) => ({ hero, top: best(items, (row) => row.score), count: items.length }))
-    .filter((entry) => entry.top).sort((a, b) => b.top.score - a.top.score);
+    .filter((entry) => entry.top).sort(byHero);
   view.append(el("h3", {}, "英雄巅峰"),
     el("p", { class: "caption" },
       `最夯分 = 队内表现 × 难度 × 结果。队内表现按首领伤害 35%、伤害 30%、存活 15%、击杀 10%、治疗 10% 的队内占比加权，四人平分为 100；难度每级 +${stats.score.level_step * 100}%；未通关按走到的关卡折算（最低 50%）。`),
@@ -197,13 +200,13 @@ function renderRecords(view) {
       portrait: heroPortrait(hero), note: `${count} 局`,
     }))));
 
-  // The mirror of 英雄巅峰: each hero's cleared run with the lowest 最夯分, lowest first.
+  // The mirror of 英雄巅峰: each hero's cleared run with the lowest 最夯分.
   const heroLow = [...groupBy(rows.filter((row) => runsById.get(row.m).won), (row) => row.h)]
     .map(([hero, items]) => ({ hero, low: best(items, (row) => row.score, true), count: items.length }))
-    .sort((a, b) => a.low.score - b.low.score);
+    .sort(byHero);
   if (heroLow.length) {
     view.append(el("h3", {}, "英雄谷底"),
-      el("p", { class: "caption" }, "只看通关的局：每个英雄最夯分最低的一局，从低到高排。"),
+      el("p", { class: "caption" }, "只看通关的局：每个英雄最夯分最低的一局。两栏都按英雄名排序，每张卡片只和这个英雄自己比。"),
       el("div", { class: "record-grid" }, heroLow.map(({ hero, low, count }) => recordCard({
         label: `最区${heroName(hero)}`, value: low.score.toFixed(1), row: low.item, kind: "hero-low",
         portrait: heroPortrait(hero), note: `通关 ${count} 局`,
