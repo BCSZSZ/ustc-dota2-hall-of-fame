@@ -1,8 +1,8 @@
 // One 迷乱奇境 run: its rooms, the team's numbers side by side, and each player's items with their enchantments.
 import {
-  FINAL_BOSS, clock, data, dateTime, el, fmt, heroName, heroSrc, icon, itemTile, levelName, loadData, loadRun, name,
+  FINAL_BOSS, clock, data, dateTime, el, fmt, heroName, heroSrc, icon, itemTile, levelName, loadData, loadRun, methodLink, name,
   pct, playerName,
-} from "./rpg-core.js?v=1";
+} from "./rpg-core.js?v=2";
 
 const matchId = Number(new URLSearchParams(location.search).get("id"));
 const hero = document.getElementById("runHero");
@@ -59,7 +59,7 @@ function teamTable(slots, summary) {
     .sort((a, b) => (a === FINAL_BOSS) - (b === FINAL_BOSS));
   const bossDamage = (slot, unit) => (slot.player.boss_damage_list ?? []).find((boss) => boss.unit === unit)?.damage ?? 0;
   const rows = [
-    ["最夯分", (slot) => slot.score, (value) => value.toFixed(1), { title: "队内表现 × 难度 × 结果，四人平分为 100" }],
+    ["最夯分", (slot) => slot.score, (value) => value.toFixed(1)],
     ["伤害", (slot) => slot.player.hero_damage ?? 0],
     ["召唤物伤害", (slot) => slot.player.unit_damage ?? 0],
     ["首领伤害", (slot) => slot.player.boss_damage ?? 0],
@@ -80,7 +80,7 @@ function teamTable(slots, summary) {
       const total = values.reduce((sum, item) => sum + item, 0);
       const top = options.lowBest ? Math.min(...values) : Math.max(...values);
       return el("tr", { class: options.boss ? "boss-row" : null },
-        el("th", { scope: "row", title: options.title ?? null },
+        el("th", { scope: "row" },
           options.boss ? icon("boss", options.boss, { class: "row-icon" }) : null, label),
         slots.map((slot, slotIndex) => {
           const own = values[slotIndex];
@@ -126,6 +126,9 @@ function loadout(slot, titles) {
 }
 
 // ---------- page ----------
+
+const panelHeading = (eyebrow, title, anchor) => el("div", { class: "panel-heading" },
+  el("div", {}, el("p", { class: "eyebrow" }, eyebrow), el("h2", {}, title, methodLink(anchor))));
 
 async function start() {
   if (!matchId) return fail("链接里没有对局编号。");
@@ -173,15 +176,9 @@ function draw(run) {
     el("p", { class: "lede" }, el("a", { href: `https://www.opendota.com/matches/${matchId}`, target: "_blank", rel: "noopener" }, `OpenDota #${matchId}`)));
 
   main.replaceChildren(
-    el("section", { class: "panel" }, el("div", { class: "panel-heading" }, el("div", {}, el("p", { class: "eyebrow" }, "ROUTE"), el("h2", {}, "关卡进程"))),
-      roomTrack(summary)),
-    el("section", { class: "panel" },
-      el("div", { class: "panel-heading" }, el("div", {}, el("p", { class: "eyebrow" }, "SCOREBOARD"), el("h2", {}, "队伍数据")),
-        el("p", { class: "caption" }, "金色是该项全队第一；百分比是占全队的比例。路人只在这里出现，不进入榜单。")),
-      teamTable(slots, summary)),
-    el("section", { class: "panel" },
-      el("div", { class: "panel-heading" }, el("div", {}, el("p", { class: "eyebrow" }, "LOADOUT"), el("h2", {}, "出装与强化")),
-        el("p", { class: "caption" }, "每件装备下方是它身上的强化，数字为强化等级；邪异强化附带的代价单独标出。")),
+    el("section", { class: "panel" }, panelHeading("ROUTE", "关卡进程", "run-route"), roomTrack(summary)),
+    el("section", { class: "panel" }, panelHeading("SCOREBOARD", "队伍数据", "run-team"), teamTable(slots, summary)),
+    el("section", { class: "panel" }, panelHeading("LOADOUT", "出装与强化", "run-loadout"),
       el("div", { class: "loadouts" }, slots.map((slot) => loadout(slot, titles[slot.id] ?? [])))));
 }
 

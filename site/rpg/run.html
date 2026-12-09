@@ -7,8 +7,8 @@
     <meta name="description" content="迷乱奇境单局结算：关卡、队伍数据、出装与强化。" />
     <title>对局详情 · 迷乱奇境英雄榜</title>
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./rpg.css?v=7" />
-    <link rel="modulepreload" href="./rpg-core.js?v=1" />
+    <link rel="stylesheet" href="./rpg.css?v=8" />
+    <link rel="modulepreload" href="./rpg-core.js?v=2" />
     <link rel="preload" href="./data/stats.json" as="fetch" crossorigin />
     <link rel="preload" href="./data/names.json" as="fetch" crossorigin />
     <link rel="preload" href="../data/constants.json" as="fetch" crossorigin />
@@ -16,12 +16,13 @@
       // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
       if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("../sw.js");
     </script>
-    <script src="./run.js?v=3" type="module"></script>
+    <script src="./run.js?v=4" type="module"></script>
   </head>
   <body>
     <nav class="site-switch" aria-label="切换站点">
       <a href="../">科大光荣榜</a>
       <a href="./" aria-current="page">迷乱奇境英雄榜</a>
+      <a href="./methods.html">说明</a>
     </nav>
     <header class="rpg-hero run-hero" id="runHero">
       <p class="eyebrow">DARK CARNIVAL · 对局详情</p>

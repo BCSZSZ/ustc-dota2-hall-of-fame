@@ -503,25 +503,6 @@ a.record-card {
 
 /* ---------- 小游戏 ---------- */
 
-.bonus-cell {
-  display: inline-grid;
-  justify-items: end;
-  line-height: 1.2;
-}
-
-.bonus-cell small {
-  color: var(--muted);
-  font-size: 0.72rem;
-}
-
-.record-card .player-mark {
-  display: grid;
-  place-items: center;
-  color: var(--gold-300);
-  font-size: 1.6rem;
-  font-weight: 900;
-}
-
 /* ---------- 对局一览 ---------- */
 
 .waiting-note {
@@ -1439,4 +1420,402 @@ h4 {
   .back-link {
     top: 50px;
   }
+}
+
+/* ---------- 说明 links: every explanation is on methods.html ---------- */
+
+.method-link {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--teal-300);
+  font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", Arial, sans-serif;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  vertical-align: middle;
+  text-decoration: none;
+  text-shadow: none;
+}
+
+.method-link:hover {
+  border-color: var(--teal-500);
+  color: var(--ink);
+}
+
+/* ---------- 小游戏: gold, tomes and hearts side by side, weighted alike ---------- */
+
+.pickup-board,
+.pickup-tile {
+  --accent: var(--gold-500);
+  --accent-text: var(--gold-300);
+}
+
+.pickup-board.tome,
+.pickup-tile.tome {
+  --accent: var(--rarity-3);
+  --accent-text: #9cc8ff;
+}
+
+.pickup-board.heart,
+.pickup-tile.heart {
+  --accent: var(--magenta);
+  --accent-text: #ff9cc1;
+}
+
+.bonus-chips {
+  margin-bottom: 16px;
+}
+
+.pickup-boards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.pickup-board {
+  min-width: 0;
+  padding: 12px 12px 10px;
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--accent);
+  border-radius: 12px 4px 12px 4px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.pickup-board header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.pickup-board h3 {
+  margin: 0;
+  color: var(--accent-text);
+  font-size: 1.2rem;
+}
+
+.pickup-board h3::before {
+  color: var(--accent);
+}
+
+.board-total {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.pickup-board ol {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pickup-board li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1.6em minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 8px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+/* the average, as a bar behind the row */
+.pickup-board li::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--w);
+  border-right: 2px solid color-mix(in srgb, var(--accent) 60%, transparent);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 22%, transparent));
+  pointer-events: none;
+}
+
+.pickup-board li > * {
+  position: relative;
+}
+
+.pickup-board li.few {
+  opacity: 0.5;
+}
+
+.pickup-board .rank {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pickup-board li:nth-child(-n + 3) .rank {
+  color: var(--accent-text);
+  font-weight: 900;
+}
+
+.pickup-name {
+  overflow: hidden;
+  font-weight: 700;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pickup-value {
+  display: grid;
+  justify-items: end;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.pickup-value small {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 400;
+}
+
+.bonus-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  gap: 12px;
+}
+
+.bonus-game {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px 4px 12px 4px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.bonus-game.active {
+  border-color: var(--gold-500);
+  box-shadow: 0 0 16px rgba(240, 195, 90, 0.25);
+}
+
+.bonus-game header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-bottom: 10px;
+}
+
+.bonus-game header strong {
+  color: var(--gold-300);
+}
+
+.bonus-game header small,
+.bonus-champ {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.bonus-champ {
+  margin: 8px 0 0;
+}
+
+.pickup-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pickup-tile {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px;
+  border-top: 3px solid var(--accent);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.pickup-tile span,
+.pickup-tile small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.pickup-tile strong {
+  color: var(--accent-text);
+  font-size: 1.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pickup-tile.none strong {
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .pickup-boards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------- 说明 page ---------- */
+
+.methods-hero {
+  padding-bottom: 64px;
+}
+
+.methods-hero .lede a {
+  color: var(--gold-300);
+}
+
+.methods-shell {
+  max-width: 920px;
+}
+
+.methods-chapter,
+.methods-toc {
+  line-height: 1.75;
+}
+
+.methods-chapter h2,
+.methods-toc h2 {
+  margin-bottom: 10px;
+}
+
+.methods-chapter h3 {
+  margin: 22px 0 6px;
+}
+
+.methods-chapter p,
+.methods-chapter ul {
+  margin: 0 0 8px;
+}
+
+.methods-chapter ul,
+.methods-toc ol {
+  padding-left: 1.4em;
+}
+
+.methods-toc ol {
+  columns: 2 16rem;
+  margin: 0;
+}
+
+.methods-chapter a,
+.methods-toc a {
+  color: var(--teal-300);
+}
+
+.methods-chapter code {
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--gold-300);
+  font-size: 0.88em;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+:target {
+  scroll-margin-top: 16px;
+}
+
+.formula {
+  margin: 8px 0 10px;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border-left: 3px solid var(--gold-500);
+  border-radius: 4px;
+  background: rgba(240, 195, 90, 0.07);
+}
+
+.formula-line {
+  margin: 2px 0;
+  color: var(--gold-300);
+  font-weight: 700;
+}
+
+.formula-where,
+.methods-asof {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.flow {
+  margin: 8px 0 12px;
+  padding: 0;
+  list-style: none;
+  counter-reset: flow;
+}
+
+.flow > li {
+  position: relative;
+  padding: 0 0 10px 34px;
+  counter-increment: flow;
+}
+
+.flow > li::before {
+  content: counter(flow);
+  position: absolute;
+  top: 2px;
+  left: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: var(--night-950);
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 22px;
+  text-align: center;
+  background: var(--gold-500);
+}
+
+.flow > li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 26px;
+  bottom: 2px;
+  left: 10px;
+  border-left: 2px solid var(--line);
+}
+
+.flow-out {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.methods-table-wrap {
+  overflow-x: auto;
+}
+
+.methods-table {
+  width: 100%;
+  margin: 6px 0 4px;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.methods-table th,
+.methods-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.methods-table th {
+  color: var(--muted);
+}
+
+.methods-table.num td:not(:first-child),
+.methods-table.num th:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }

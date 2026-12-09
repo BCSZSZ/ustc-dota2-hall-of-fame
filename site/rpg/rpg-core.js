@@ -49,6 +49,8 @@ export const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.rou
 export const day = (unix) => new Date(unix * 1000).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
 export const dateTime = (unix) => new Date(unix * 1000).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" });
 export const runHref = (matchId) => `./run.html?id=${matchId}`;
+// Every explanation lives on methods.html; pages only link to the section.
+export const methodLink = (anchor) => el("a", { class: "method-link", href: `./methods.html#${anchor}` }, "说明");
 
 export const name = (kind, key) => data.names.names?.[kind]?.[key] ?? key;
 export const levelName = (level) => name("level", String(level));
@@ -74,7 +76,7 @@ export function affixChip(key, level, cost) {
   return el("li", { class: `enchant ${levelClass(level, eldritch)}` },
     el("span", { class: "enchant-level" }, eldritch ? "邪" : `${level ?? 1}`),
     el("span", { class: "enchant-name" }, name("affix", key).replace(/^邪异 · /, "")),
-    cost ? el("span", { class: "enchant-cost", title: "邪异强化的代价" }, `代价：${name("affix", cost).replace(/^邪异 · /, "")}`) : null);
+    cost ? el("span", { class: "enchant-cost" }, `代价：${name("affix", cost).replace(/^邪异 · /, "")}`) : null);
 }
 
 // An item with the enchantments on it, as the result screen shows them.

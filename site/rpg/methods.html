@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0c0f1d" />
+    <meta name="description" content="迷乱奇境英雄榜用到的全部数据口径、公式和规则。" />
+    <title>说明 · 迷乱奇境英雄榜</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./rpg.css?v=8" />
+    <script>
+      // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
+      if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("../sw.js");
+    </script>
+  </head>
+  <body>
+    <nav class="site-switch" aria-label="切换站点">
+      <a href="../">科大光荣榜</a>
+      <a href="./">迷乱奇境英雄榜</a>
+      <a href="./methods.html" aria-current="page">说明</a>
+    </nav>
+    <header class="rpg-hero methods-hero">
+      <p class="eyebrow">DARK CARNIVAL · 说明</p>
+      <h1>说明</h1>
+      <p class="lede">英雄榜的数据来源、公式和每个榜单的口径都在这一页，榜单页面上的「说明」链接指到对应小节。例子里的数字是 2026-12-09（日本时间）的数据。源码在 <a href="https://github.com/BCSZSZ/ustc-dota2-hall-of-fame" target="_blank" rel="noopener">GitHub</a>。</p>
+    </header>
+
+    <main class="page-shell methods-shell">
+      <nav class="panel methods-toc" aria-label="目录">
+        <h2>目录</h2>
+        <ol>
+          <li><a href="#overview">总览：数据怎么变成页面</a></li>
+          <li><a href="#scope">比赛范围与名单</a></li>
+          <li><a href="#sources">结算从录像读出</a></li>
+          <li><a href="#score">最夯分</a></li>
+          <li><a href="#filters">难度筛选与只看通关</a></li>
+          <li><a href="#records">奇境纪录</a></li>
+          <li><a href="#runs">对局一览</a></li>
+          <li><a href="#clears">难度通关榜</a></li>
+          <li><a href="#players">选手与英雄</a></li>
+          <li><a href="#builds">装备·强化·纪念品</a></li>
+          <li><a href="#rooms">关卡</a></li>
+          <li><a href="#bonus">小游戏</a></li>
+          <li><a href="#run">对局详情页</a></li>
+          <li><a href="#names">中文名与图标</a></li>
+        </ol>
+      </nav>
+
+      <section class="panel methods-chapter" id="overview">
+        <h2>总览：数据怎么变成页面</h2>
+        <p>英雄榜和联赛数据分开存放在 <code>site/rpg/data</code>。GitHub Actions 每 5 分钟运行一次 <code>rpg.py</code>，页面在浏览器里读 <code>stats.json</code> 现算所有榜单。</p>
+        <ol class="flow">
+          <li>用 Steam 的比赛历史（<code>GetMatchHistory</code>）找名单选手的新对局；每 24 小时再用 OpenDota 的选手比赛列表核对一遍（Steam 失败时每小时） <span class="flow-out">matches.json</span></li>
+          <li>只对新对局请求 OpenDota：取比赛信息，并请求解析以拿到 Valve 录像地址</li>
+          <li>下载录像，读出结算和小游戏拾取 <span class="flow-out">runs/{id}.json</span>；录像按周归档到 GitHub Release，保留 7 天</li>
+          <li><code>rpg_stats.py</code> 计算最夯分，整理成每局一行、每名名单选手每局一行，并取中文名和图标 <span class="flow-out">stats.json</span> <span class="flow-out">names.json</span></li>
+          <li>浏览器里：纪录、榜单、出现率和筛选都在页面上实时计算</li>
+        </ol>
+      </section>
+
+      <section class="panel methods-chapter" id="scope">
+        <h2>1. 比赛范围与名单</h2>
+        <ul>
+          <li>OpenDota 把活动对局记为 <code>game_mode</code> 19、<code>lobby_type</code> 12。19 号模式也包括 2017 年以来的所有旧活动，所以只算 2026-12-02（UTC）以后开始的对局。每局是 4 人合作，都在天辉。</li>
+          <li>名单是光荣榜联赛名单：计入的联赛比赛里出现过的选手，加上手动添加的核心选手，去掉标记为不活跃的选手（<code>site/data/inactive_players.json</code>）。现在 25 人，其中 20 人打过迷乱奇境。</li>
+          <li>一局里只要有一名名单选手就收录。名单外的队友（页面上写「路人」，包括不活跃选手）只在对局详情页和队伍份额里出现，不进任何纪录和榜单。现状：335 局里有 751 个路人位置。</li>
+          <li>录像暂时拿不到的对局进重查队列，按 1、2、4、8 小时的间隔重试，7 天后放弃。对局一览上的「等待录像」就是这些局的数量。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="sources">
+        <h2>2. 结算从录像读出</h2>
+        <p>OpenDota 对这个模式只有逐分钟数据，战斗日志是空的，它的 <code>hero_damage</code> 也和游戏里的结算对不上。所以所有数字都取自录像：Valve 把整张胜利/失败结算画面写进对局末尾的一条网络消息（类型 557），<code>rpg_replay.py</code> 直接读出它，不需要完整的录像解析器。</p>
+        <ul>
+          <li>结算里有：难度、走过的关卡和星星、每人的伤害、召唤物伤害、首领伤害（逐个首领）、承受伤害、治疗、击杀（小兵、队长、精英）、死亡、技能等级、装备及其强化、纪念品、称号。</li>
+          <li>结算只记录最后选了什么强化和纪念品，不记录当时给了哪些选项。</li>
+          <li>页面上的「伤害」是结算第一行的英雄伤害，「击杀」是小兵 + 队长 + 精英。</li>
+          <li>STRATZ 对这个模式的覆盖还没核实，所以暂时只用 OpenDota 找录像。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="score">
+        <h2>3. 最夯分</h2>
+        <p>最夯分衡量一名选手在一局里扛了队伍多少份量，再按难度和走多远加权。代码在 <code>rpg_stats.py</code> 的 <code>scores</code>。</p>
+        <div class="formula">
+          <p class="formula-line">最夯分 = 队内表现 × (1 + 0.25 × 难度) × 结果</p>
+          <p class="formula-line">队内表现 = 100 × n × (0.35 × 首领伤害占比 + 0.30 × 伤害占比 + 0.15 × 存活占比 + 0.10 × 击杀占比 + 0.10 × 治疗占比)</p>
+          <p class="formula-line">结果 = 1（通关），否则 0.5 + 0.5 × min(关卡数 − 1, 14) ÷ 14</p>
+          <p class="formula-where">n：队伍人数（通常 4）。占比是这名选手的数值除以全队总和，路人也算在全队里；全队这项为 0 时每人记 1/n，所以四人平分时队内表现正好是 100。伤害这里是英雄伤害 + 召唤物伤害。存活占比 = (1 − 自己死亡 ÷ 全队死亡) ÷ (n − 1)，全队没人死时每人 1/n。难度从 0（小丑）算起。关卡数是结算里的 <code>rounds_played</code>，减 1 是因为止步的那一关没有打完；一局完整是 14 关，所以未通关最低按 50% 算。</p>
+        </div>
+        <ul>
+          <li>例子：对局 9128944935，宫廷小丑（难度 2），通关。选手 140721966 的首领伤害占比 8.5%、伤害 20.0%、击杀 26.7%、治疗 21.0%，死亡 11 次占全队 29 次，存活占比 (1 − 11/29) ÷ 3 = 20.7%。队内表现 = 400 × (0.35 × 0.085 + 0.30 × 0.200 + 0.10 × 0.267 + 0.10 × 0.210 + 0.15 × 0.207) = 67.3，最夯分 = 67.3 × 1.5 × 1 = 100.9。</li>
+          <li>页面上的最夯分保留一位小数。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="filters">
+        <h2>4. 难度筛选与只看通关</h2>
+        <ul>
+          <li>英雄榜首页上方的难度和「只看通关」对所有分类都生效：先筛出对局，再在这些对局里算纪录和榜单。</li>
+          <li>现有难度：小丑 45 局、王牌小丑 45 局、宫廷小丑 245 局。难度 0–4 用游戏里的名字，5 以上写作「疯魔：N」。</li>
+          <li>打开的分类记在地址的 <code>#</code> 后面，从对局详情页返回时回到原来的分类。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="records">
+        <h2>5. 奇境纪录</h2>
+        <p>每张卡片打开那一局的对局详情。</p>
+        <h3 id="records-single">单局纪录</h3>
+        <ul>
+          <li>所有名单选手所有对局里的单局最高值：伤害、首领伤害、对终局首领伤害、承受伤害、治疗、击杀、召唤物伤害、最夯分。</li>
+          <li>值为 0 的不算纪录；并列时取先遇到的一局。</li>
+        </ul>
+        <h3 id="records-bosses">首领克星</h3>
+        <p>对每个首领单局伤害最高的选手，终局首领排在最后。</p>
+        <h3 id="records-fastest">最快通关</h3>
+        <p>每个难度用时最短的通关局。卡片上的选手是那一局里最夯分最高的名单选手；局里有不止一名名单选手时注明人数。</p>
+        <h3 id="records-heroes">英雄巅峰与英雄谷底</h3>
+        <ul>
+          <li>英雄巅峰「最夯某某」：每个英雄最夯分最高的一局，注明这个英雄的局数。</li>
+          <li>英雄谷底「最区某某」：只看通关的局，每个英雄最夯分最低的一局，注明这个英雄的通关局数。</li>
+          <li>两栏都按英雄中文名排序，同一个英雄在两栏的位置一样。每张卡片只和这个英雄自己比，英雄之间不比较。</li>
+        </ul>
+        <h3 id="records-titles">称号收藏家</h3>
+        <p>称号是游戏结算时颁发的官方称号（现在共 1572 次）。每个称号列出获得次数最多的选手，卡片打开他最近一次获得的那局，并注明全员共获得几次。称号按全员获得次数从多到少排列。</p>
+      </section>
+
+      <section class="panel methods-chapter" id="runs">
+        <h2>6. 对局一览</h2>
+        <ul>
+          <li>所有已读出结算的对局，新的在前，每次显示 50 局。选手下拉只看有这名选手的对局。</li>
+          <li>星星是各关卡获得的星星之和；最夯分是这局名单选手里最高的那个。队伍一栏名单选手在前，鼠标停在头像上显示选手、英雄和最夯分。</li>
+          <li>「等待录像」：在 <code>matches.json</code> 里但还没有结算的对局数量，见<a href="#scope">比赛范围</a>。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="clears">
+        <h2>7. 难度通关榜</h2>
+        <ul>
+          <li>按最高通关难度排名，同难度按通关次数。每个难度一列是在这个难度的通关次数。</li>
+          <li>通关率 = 通关局数 ÷ 局数；最佳最夯分是这名选手所有对局里的最高值。</li>
+          <li>现状：通关 215 次（宫廷小丑 153、王牌小丑 25、小丑 37）。</li>
+          <li>点表头换排序，再点一次反向；点选手展开他的每一局。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="players">
+        <h2>8. 选手与英雄</h2>
+        <ul>
+          <li>选手：每名名单选手的场均伤害、首领伤害、承受伤害、治疗、死亡和最夯分（算术平均），通关率，以及所有称号的次数。常用英雄按局数取前 4 个。</li>
+          <li>英雄：名单选手用每个英雄的局数、选手数、通关率和场均数值；「最夯」是这个英雄最夯分最高的一局的选手和分数。</li>
+          <li>两张表都可以点表头排序，点一行展开那些对局。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="builds">
+        <h2>9. 装备·强化·纪念品</h2>
+        <ul>
+          <li>出现率 = 出现过的「人·局」数 ÷ 筛选内的「人·局」数。一名选手一局里出现就算一次，同一局有两件同样的装备也只算一次。</li>
+          <li>这是出现率，不是被选概率：结算只记录最后的选择，看不到当时给了哪些选项。</li>
+          <li>装备下面是它身上最常见的两个强化；纪念品下面是它自己的强化（以 <code>affix_relic_&lt;纪念品&gt;_</code> 开头，装在别的装备上）出现最多的两个。</li>
+          <li>强化前的徽记是出现过的最高强化等级，下面是它最常装在哪些装备和纪念品上（各取前 4）。</li>
+          <li>邪异代价：邪异强化附带的负面效果，徽记写「邪」。</li>
+          <li>英雄下拉只看这个英雄的局。列表默认显示前 20 项。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="rooms">
+        <h2>10. 关卡</h2>
+        <ul>
+          <li>每个关卡被遇到的次数、在此止步的次数（未通关局的最后一关）和平均星级（只算拿到星星的局）。</li>
+          <li>按关卡在对局里的平均位置排列，战斗关卡和奖励关卡（小游戏）分开。首领关显示首领头像。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="bonus">
+        <h2>11. 小游戏</h2>
+        <p>小游戏里每人自己能捡到三样东西：金钱、属性书和心心（额外的命）。三样同样重要，页面上并排显示，不合成一个分数。</p>
+        <h3 id="bonus-pickups">怎么从录像里读出</h3>
+        <ul>
+          <li>每关以一条类型 0 的通知开始、类型 3 的通知结束；结束通知里带 <code>round_number</code> 的是战斗关，没有的是小游戏。</li>
+          <li>金钱：两条通知之间，每次捡到金钱都会在英雄头上弹出数字（OverheadEvent 483，类型 0），带着捡钱选手的控制实体（独轮车上只有英雄实体，再由英雄对回选手）。逐人加起来就是他捡到的金钱。2026-12-08 在 5 个录像上核对过：四人之和等于这一关的金币总数。</li>
+          <li>属性书和心心：<code>dota_combat_event_message</code> 游戏事件，分别是 <code>#DarkCarnival_AttributeTomeForTeam</code> 和 <code>#DarkCarnival_LifeForTeam</code>，带选手编号。</li>
+          <li>英雄炮弹不弹金钱数字，所以没有个人金钱，只有属性书和心心；平衡表演还有一部分奖励不是捡的，不算在个人里。</li>
+          <li>较早读过的对局要重新解析录像后才有个人数据；没有的局不进平均。</li>
+        </ul>
+        <h3 id="bonus-boards">三个排行</h3>
+        <ul>
+          <li>金钱、属性书、心心各一栏，宽度和样式一样。每栏是每名选手平均每次小游戏捡到的数量，下面是总数和次数；条形长度相对这一栏的第一名。</li>
+          <li>参加不到 5 次的选手排在后面、不编号并变淡。</li>
+          <li>上方可以选「全部小游戏」或某一个小游戏。全部小游戏时，金钱只算有金钱数字的小游戏。</li>
+          <li>栏头的「全员每次」是所有名单选手每次的平均。</li>
+        </ul>
+        <h3 id="bonus-games">各个小游戏与冠军</h3>
+        <ul>
+          <li>每张卡片：出现在几局，结算时每人分到的平均金钱，三样东西的每人每次平均，以及单次最多的数量和选手（不止一人达到时写人数）。</li>
+          <li>冠军：结算时四人分到的金钱一样多，只有独轮车大赛、平衡表演、神秘洗牌和马戏团大乱斗的第一名另多 200 或 400 金（并列时平分），分到最多且不是人人一样的人就是冠军。录像核对过：冠军就是捡得最多的人。英雄炮弹和环球旅行没有这笔奖励，所以没有冠军。</li>
+        </ul>
+        <div class="methods-table-wrap">
+          <table class="methods-table num">
+            <thead><tr><th>小游戏</th><th>人次</th><th>每人分到</th><th>金钱</th><th>属性书</th><th>心心</th><th>冠军</th></tr></thead>
+            <tbody>
+              <tr><td>环球旅行</td><td>216</td><td>2586</td><td>639</td><td>0.96</td><td>0.25</td><td>—</td></tr>
+              <tr><td>神秘洗牌</td><td>165</td><td>3468</td><td>887</td><td>1.60</td><td>0.18</td><td>59</td></tr>
+              <tr><td>独轮车大赛</td><td>163</td><td>2647</td><td>660</td><td>1.09</td><td>0.21</td><td>47</td></tr>
+              <tr><td>英雄炮弹</td><td>156</td><td>2988</td><td>—</td><td>2.98</td><td>0.22</td><td>—</td></tr>
+              <tr><td>平衡表演</td><td>151</td><td>2176</td><td>127</td><td>0.72</td><td>0.25</td><td>40</td></tr>
+              <tr><td>马戏团大乱斗</td><td>129</td><td>3650</td><td>1003</td><td>0</td><td>0</td><td>39</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="methods-asof">名单选手每人每次的平均，2026-12-09。</p>
+      </section>
+
+      <section class="panel methods-chapter" id="run">
+        <h2>12. 对局详情页</h2>
+        <h3 id="run-route">关卡进程</h3>
+        <p>按顺序列出这局走过的关卡、每关的星星（亮的是拿到的）和金币；未通关时标出止步的那一关。</p>
+        <h3 id="run-team">队伍数据</h3>
+        <ul>
+          <li>四人并排，名单选手在前。金色是这一项全队第一（死亡取最少）；百分比是占全队的比例，条形长度相对全队最高。</li>
+          <li>首领伤害下面逐个列出每个首领，终局首领在最后；鼠标停在击杀上显示小兵、队长、精英各多少。</li>
+          <li>路人只在这里出现，不进入榜单。</li>
+        </ul>
+        <h3 id="run-loadout">出装与强化</h3>
+        <ul>
+          <li>每件装备下方是它身上的强化，数字是强化等级；邪异强化附带的代价单独标出。纪念品排在装备后面。</li>
+          <li>伤害来源和治疗来源各取前 6 项，百分比是占这名选手总数的比例；召唤物造成的单独注明。</li>
+        </ul>
+      </section>
+
+      <section class="panel methods-chapter" id="names">
+        <h2>13. 中文名与图标</h2>
+        <ul>
+          <li>难度、关卡、装备、纪念品、强化、技能、首领和称号的中文名都取自游戏自己的简体中文本地化文件（<code>dark_carnival_game_mode</code>、<code>abilities</code>、<code>items</code>）。英雄强化没有自己的名字，用技能名加它提升的数值命名。</li>
+          <li>图标优先用光荣榜已有的，其余从 Steam CDN 下载；活动独有的图标取自 <a href="https://github.com/feng-yifan/cosmicchaos" target="_blank" rel="noopener">feng-yifan/cosmicchaos</a>（从游戏客户端提取）。强化没有图标。缺的图标一天后再试。</li>
+          <li>选手名字和光荣榜一致。</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="credits">
+      数据：<a href="https://www.opendota.com" target="_blank" rel="noopener">OpenDota</a> 比赛列表 + 我们自己读取的 Valve 录像结算。
+      图片与文字 © Valve；活动道具图标取自 <a href="https://github.com/feng-yifan/cosmicchaos" target="_blank" rel="noopener">feng-yifan/cosmicchaos</a>。
+    </footer>
+  </body>
+</html>
