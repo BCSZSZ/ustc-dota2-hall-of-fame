@@ -8,10 +8,13 @@ import httpx
 import pytest
 
 import rpg_public
-from rpg_public import ANONYMOUS, build_pages, candidate, choose, collect, compact, prune
+from rpg_public import ANONYMOUS, BACKFILL, Metered, Mode, backfill, build_pages, candidate, choose, collect, compact, prune
 
 NOW = datetime(2026, 12, 10, 12, tzinfo=UTC)
 T = int(NOW.timestamp()) - 3600
+# Random samples one sequence number back from the newest match, and no waiting between parse requests.
+NEAR = Mode(random_back=(1, 1), parse_gap=0)
+TOP = rpg_public.TOP_LEVEL
 
 
 def steam_match(match_id: int, *, heroes=(1, 2, 3, 4), accounts=(11, 12, 13, ANONYMOUS), won=True, leaver=0,
@@ -30,7 +33,7 @@ def player(**numbers) -> dict[str, Any]:
     return {**base, **numbers}
 
 
-def summary(level=2, won=1, **players) -> dict[str, Any]:
+def summary(level=TOP, won=1, **players) -> dict[str, Any]:
     return {"ascension_level": level, "won_game": won, "rounds_played": 14, "game_time": 2400, "round_list": [],
             "accolade_list": [{"player_id": 1, "accolade": "least_deaths"}],
             "player_list": players or {str(index): player() for index in range(4)}}
@@ -63,7 +66,7 @@ def test_a_compact_run_keeps_builds_and_scores_but_no_accounts() -> None:
                                {"name": "item_dark_carnival_relic_y", "souvenir": 1, "slot": -1}]),
         **{str(index): player() for index in (1, 2, 3)}})
     record = compact(entry, run, {"npc_dota_hero_shredder": 98})
-    assert record["m"] == 7 and record["lvl"] == 2
+    assert record["m"] == 7 and record["lvl"] == TOP
     first = record["players"][0]
     assert first["h"] == 98  # Steam had no hero; the damage unit names it
     assert first["items"] == [["item_a", [["affix_x", 3, "cost"]]], ["item_b", []]]
@@ -77,8 +80,9 @@ def test_the_window_keeps_the_newest_runs_and_writes_one_file_per_hero(tmp_path:
     monkeypatch.setattr(rpg_public, "WINDOW", 2)
     runs = tmp_path / "public" / "runs"
     runs.mkdir(parents=True)
-    for match_id, start, hero in ((1, 100, 5), (2, 200, 6), (3, 300, 6)):
-        record = {"m": match_id, "t": start, "lvl": 2,
+    # Run 4 is the newest but of another difficulty (kept before TOP_LEVEL changed): it leaves too.
+    for match_id, start, hero, level in ((1, 100, 5, TOP), (2, 200, 6, TOP), (3, 300, 6, TOP), (4, 400, 7, TOP - 2)):
+        record = {"m": match_id, "t": start, "lvl": level,
                   "players": [{"h": hero, "score": 150, "perf": 100, "titles": [], "items": [], "souv": []}]}
         (runs / f"{match_id}.json").write_text(json.dumps(record), encoding="utf-8")
     (tmp_path / "public" / "heroes").mkdir()
@@ -127,7 +131,7 @@ def steam_transport(matches: list[dict[str, Any]], history: dict[int, list[dict[
         if request.url.path.endswith("/GetMatchHistory/v1/"):
             if "account_id" in params:
                 return httpx.Response(200, json={"result": {"matches": history.get(int(params["account_id"]), [])}})
-            # The newest match: one past the first, so a sample one back (RANDOM_BACK = (1, 1)) lists them all.
+            # The newest match: one past the first, so a sample one back (random_back = (1, 1)) lists them all.
             return httpx.Response(200, json={"result": {"matches": [{"match_seq_num": min(by_seq) + 1}]}})
         seq, count = int(params["start_at_match_seq_num"]), int(params["matches_requested"])
         found = sorted((match for key, match in by_seq.items() if key >= seq), key=lambda match: match["match_seq_num"])
@@ -141,7 +145,7 @@ def test_collect_keeps_top_difficulty_wins_tracks_their_players_and_looks_again_
                steam_match(102, heroes=(5, 6, 7, 8), accounts=(41, 42, 43, 44)),
                steam_match(103, heroes=(9, 10, 11, 12), accounts=(51, 52, 53, 54)),
                steam_match(104, won=False)]
-    levels = {101: 2, 102: 1}
+    levels = {101: TOP, 102: TOP - 1}
     downloaded: list[int] = []
 
     def fake_download(http, url, folder, match_id):
@@ -152,33 +156,115 @@ def test_collect_keeps_top_difficulty_wins_tracks_their_players_and_looks_again_
 
     monkeypatch.setattr(rpg_public, "_download", fake_download)
     monkeypatch.setattr(rpg_public, "extract_run", lambda path: {"summary": summary(level=levels[int(path.name.split(".")[0])])})
-    monkeypatch.setattr(rpg_public, "RANDOM_BACK", (1, 1))
     client = FakeOpenDota({101: "http://replay1.valve.net/570/101_1.dem.bz2", 102: "http://replay1.valve.net/570/102_1.dem.bz2"})
     state_path = tmp_path / "state.json"
     with httpx.Client(transport=steam_transport(matches, {})) as http:
         result = collect(data_dir=tmp_path, state_path=state_path, http=http, key="k", client=client, now=NOW, budget=3,
-                         random_calls=1, track_calls=10, rng=random.Random(1), constants={}, error_type=RuntimeError,
+                         random_calls=1, track_calls=10, rng=random.Random(1), constants={}, error_type=RuntimeError, mode=NEAR,
                          sleep=lambda seconds: None)
     assert sorted(client.parsed) == [101, 102, 103]  # the lost run 104 is never asked for
     assert sorted(downloaded) == [101, 102]
     assert result["kept"] == 1 and result["other_level_or_lost"] == 1 and result["waiting"] == 1
     assert [path.name for path in (tmp_path / "public" / "runs").iterdir()] == ["101.json"]
     state = json.loads(state_path.read_text(encoding="utf-8"))
-    assert sorted(state["tracked"]) == ["31", "32", "33"]  # the anonymous player cannot be followed
+    # The anonymous player cannot be followed; 102 was won one level lower, so its players are followed too.
+    assert sorted(state["tracked"]) == ["31", "32", "33", "41", "42", "43", "44"]
     assert list(state["pending"]) == ["103"]
 
     # Next hour: 103's URL has arrived (one look, no new parse request), and a tracked player's new run is preferred.
     matches.append(steam_match(105, heroes=(13, 14, 15, 16), accounts=(31, 61, 62, 63)))
-    levels.update({103: 2, 105: 2})
+    levels.update({103: TOP, 105: TOP})
     client.urls.update({103: "http://replay1.valve.net/570/103_1.dem.bz2", 105: "http://replay1.valve.net/570/105_1.dem.bz2"})
     client.parsed.clear()
     history = {31: [{"match_id": 105, "match_seq_num": 1105, "start_time": T, "lobby_type": 12}]}
     with httpx.Client(transport=steam_transport(matches, history)) as http:
         result = collect(data_dir=tmp_path, state_path=state_path, http=http, key="k", client=client, now=NOW, budget=1,
-                         random_calls=0, track_calls=10, rng=random.Random(1), constants={}, error_type=RuntimeError,
+                         random_calls=0, track_calls=10, rng=random.Random(1), constants={}, error_type=RuntimeError, mode=NEAR,
                          sleep=lambda seconds: None)
     assert client.parsed == [105]
     assert result["late"] == 1 and result["kept"] == 2
     assert sorted(path.name for path in (tmp_path / "public" / "runs").iterdir()) == ["101.json", "103.json", "105.json"]
     index = json.loads((tmp_path / "public" / "index.json").read_text(encoding="utf-8"))
-    assert index["runs"] == 3 and index["level"] == 2
+    assert index["runs"] == 3 and index["level"] == TOP
+
+
+def test_the_meter_counts_a_parse_request_as_ten_calls_and_stops_at_the_cap() -> None:
+    meter = Metered(FakeOpenDota({}), cap=21, error_type=RuntimeError)
+    meter.request_parse(1)
+    meter.get_json("/matches/1")
+    assert meter.units == 11 and meter.capped is False
+    meter.request_parse(2)
+    assert meter.units == 21 and meter.capped is True
+    with pytest.raises(RuntimeError):
+        meter.get_json("/matches/2")
+
+
+def test_a_backfill_stops_when_the_window_is_full_and_counts_calls_per_workflow_run(tmp_path: Path, monkeypatch) -> None:
+    calls = []
+
+    def fake_collect(*, state_path, client, budget, mode, **rest):
+        calls.append(budget)
+        assert mode is BACKFILL
+        client.request_parse(1)
+        return {"picked": budget, "runs": rpg_public.WINDOW - 2 + len(calls)}
+
+    monkeypatch.setattr(rpg_public, "collect", fake_collect)
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"backfill": {"old": 500}}), encoding="utf-8")
+    ticks = iter(range(100))
+    done = backfill(state_path=state, run_id="r1", max_units=1000, minutes=60, budget=5,
+                    make_client=lambda: FakeOpenDota({}), clock=lambda: next(ticks))
+    assert done is True and calls == [5, 5]
+    assert json.loads(state.read_text(encoding="utf-8"))["backfill"] == {"r1": 20}
+
+
+def test_a_backfill_stops_before_a_round_would_pass_the_cap(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(rpg_public, "collect", lambda **kwargs: pytest.fail("no round fits under the cap"))
+    state = tmp_path / "state.json"
+    state.write_text(json.dumps({"backfill": {"r1": 950}}), encoding="utf-8")
+    assert backfill(state_path=state, run_id="r1", max_units=1000, minutes=60, budget=5,
+                    make_client=lambda: FakeOpenDota({}), clock=lambda: 0) is True
+
+
+def test_a_tracked_player_read_recently_is_not_read_again_in_a_backfill() -> None:
+    state = {"tracked": {"31": NOW.isoformat(), "32": NOW.isoformat()},
+             "checked": {"31": (NOW - timedelta(minutes=5)).isoformat(), "32": (NOW - timedelta(hours=2)).isoformat()}}
+    asked = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if "account_id" in request.url.params:
+            asked.append(request.url.params["account_id"])
+            return httpx.Response(200, json={"result": {"matches": []}})
+        return httpx.Response(200, json={"result": {"matches": [{"match_seq_num": 5}]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        rpg_public.find_candidates(http=http, key="k", state=state, now=NOW, random_calls=0, track_calls=10,
+                                   rng=random.Random(1), mode=BACKFILL, sleep=lambda seconds: None)
+    assert asked == ["32"]
+
+
+def test_a_throttled_steam_call_is_tried_again_after_a_pause() -> None:
+    answers = iter([httpx.Response(429), httpx.Response(200, json={"result": {"matches": []}})])
+    pauses = []
+    with httpx.Client(transport=httpx.MockTransport(lambda request: next(answers))) as http:
+        assert rpg_public.by_seq(http, "k", 5, pause=pauses.append) == []
+    assert pauses == [5]
+
+
+def test_tracked_runs_past_the_lookup_limit_wait_for_the_next_run() -> None:
+    state = {"tracked": {"31": NOW.isoformat()}}
+    history = [{"match_id": match_id, "match_seq_num": match_id + 1000, "start_time": T, "lobby_type": 12}
+               for match_id in (1, 2, 3)]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if "account_id" in request.url.params:
+            return httpx.Response(200, json={"result": {"matches": history}})
+        seq = int(request.url.params.get("start_at_match_seq_num", 0))
+        found = [steam_match(seq - 1000)] if seq else [{"match_seq_num": 9999}]
+        return httpx.Response(200, json={"result": {"matches": found}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        found = rpg_public.find_candidates(http=http, key="k", state=state, now=NOW, random_calls=0, track_calls=10,
+                                           rng=random.Random(1), lookups=2, sleep=lambda seconds: None)
+    assert sorted(entry["match_id"] for entry in found) == [2, 3]  # the newest first
+    assert state["wanted"] == {"1": 1001}

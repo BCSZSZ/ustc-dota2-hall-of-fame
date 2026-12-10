@@ -1,0 +1,108 @@
+name: Backfill 全服出装 data
+
+# Not in use for now (the window fills from the regular runs). Run by hand to fill the 全服出装 window (the newest
+# top-difficulty runs) with OpenDota's paid key instead of waiting for the anonymous runs every 2 hours. Each 10-minute pass runs `rpg_public.py --backfill` (rounds of 20
+# runs, a week back, 4 downloads at once), then commits and deploys what it found. It stops when the window is full, no
+# runs are left, the cap of billed OpenDota calls is spent (a run costs 11) or the hours are up. It shares the
+# regular workflow's concurrency group, so the two never write at once.
+on:
+  workflow_dispatch:
+    inputs:
+      max_units:
+        description: "Cap of billed OpenDota calls for this run (11 per replay)"
+        default: "3000"
+      hours:
+        description: "Hours to run at most (up to 1.5)"
+        default: "1"
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: rpg-public
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run collector tests
+        run: python -m pytest -q tests/test_rpg_public.py tests/test_rpg_replay.py tests/test_rpg_stats.py
+
+      - name: Restore tracked players
+        uses: actions/cache/restore@v6
+        with:
+          path: replays/rpg-public/state.json
+          key: rpg-public-${{ github.run_id }}
+          restore-keys: rpg-public-
+
+      - name: Backfill, committing after each pass
+        env:
+          STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
+          OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MAX_UNITS: ${{ inputs.max_units }}
+          HOURS: ${{ inputs.hours }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          persist() {
+            git add site/rpg/data/public
+            if git diff --cached --quiet; then
+              return 0
+            fi
+            git commit -q -m "Backfill 全服出装 data"
+            for attempt in 1 2 3; do
+              if git pull -q --rebase origin main && git push -q; then
+                # As in rpg.yml: a push made with GITHUB_TOKEN starts no workflow.
+                queued=$(gh run list -R "$REPO" -w pages.yml -L 10 --json status --jq '[.[] | select(.status == "queued" or .status == "pending" or .status == "waiting")] | length')
+                if [ "$queued" -eq 0 ]; then
+                  gh workflow run pages.yml -R "$REPO" --ref main -f mode=incremental
+                fi
+                return 0
+              fi
+              sleep $((attempt * 5))
+            done
+            return 1
+          }
+          passes=$(python -c "import os; print(max(1, min(9, int(float(os.environ.get('HOURS') or 1) * 60 // 10))))")
+          for pass in $(seq 1 "$passes"); do
+            echo "::group::Pass $pass of $passes"
+            set +e
+            python rpg_public.py --backfill --minutes 10 --max-units "${MAX_UNITS:-3000}" --run-id "$GITHUB_RUN_ID"
+            code=$?
+            set -e
+            echo "::endgroup::"
+            persist
+            if [ "$code" -eq 3 ]; then
+              echo "Backfill finished."
+              exit 0
+            fi
+            if [ "$code" -ne 0 ]; then
+              exit "$code"
+            fi
+          done
+
+      - name: Save tracked players
+        if: always() && hashFiles('replays/rpg-public/state.json') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: replays/rpg-public/state.json
+          key: rpg-public-${{ hashFiles('replays/rpg-public/state.json') }}

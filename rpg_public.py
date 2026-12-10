@@ -1,5 +1,5 @@
 """全服出装: builds from public 迷乱奇境 runs won on the top difficulty, kept apart from the roster's board in
-site/rpg/data/public. Run hourly by .github/workflows/rpg-public.yml.
+site/rpg/data/public. Run every 2 hours by .github/workflows/rpg-public.yml (about 100 runs requested a day).
 
 Sources, cheapest first (checked 2026-12-10):
 - Steam (free, about 100k calls a day) finds the runs. GetMatchHistoryBySequenceNum gives 100 consecutive public
@@ -11,10 +11,16 @@ Sources, cheapest first (checked 2026-12-10):
 - STRATZ is not used: whether it has the replay salt of new public runs is not checked yet (no token at hand).
 The replay itself comes from Valve and is read by rpg_replay.py; only the summary's build fields are kept.
 
+--backfill (not in use: the window fills from the regular runs) fills the window once with OpenDota's paid key (.github/workflows/rpg-public-backfill.yml): paid calls
+have no daily limit and 3000 a minute, but a parse request still costs 10 (checked 2026-12-10), so a run costs 11
+calls either way. It looks back a week instead of two days, reads more of each tracked player's history, downloads
+in parallel and stops at a cap of billed calls.
+
 The difficulty is only in the replay. Steam's fields do not differ by difficulty (checked on 24 of our won runs), but
 players stay on the difficulty they cleared: after a roster player cleared level 2, 413 of their next 484 runs were
 level 2. So the players of every top-difficulty run found are tracked, and their new runs (Steam, free) are preferred
-over random ones: in a random sample of 12 won public runs on 2026-12-10, 3 were level 2.
+over random ones: in a random sample of 12 won public runs on 2026-12-10, 3 were level 2. A new top difficulty is
+opened by clearing the one below, so the players of runs won one level lower are tracked too.
 
 Account IDs are used only to follow players. They stay in the state file (an Actions cache), never in site/.
 """
@@ -26,6 +32,8 @@ import os
 import random
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -44,40 +52,67 @@ DATA_DIR = Path("site/rpg/data")
 PUBLIC = "public"
 STATE = Path("replays/rpg-public/state.json")
 CONSTANTS = Path("site/data/constants.json")
-# The top difficulty (ascension_level, 0-based: 2 is 宫廷小丑, the third). Only won runs on it are kept.
-TOP_LEVEL = 2
+# The top difficulty (ascension_level, 0-based: 4 is the fifth, released 2026-12). Only won runs on it are kept;
+# runs of another level leave the window when this changes.
+TOP_LEVEL = 4
 # The newest runs kept; older ones leave the window.
-WINDOW = 1000
+WINDOW = 500
 # Builds a hero should have in the window before its runs stop being preferred.
-HERO_TARGET = 60
-# Runs older than this are not requested (and seen IDs are forgotten a day later).
-MAX_AGE = timedelta(days=2)
+HERO_TARGET = 15
 # Tracked players not seen on the top difficulty for this long are dropped; the newest MAX_TRACKED are kept.
 TRACK_FOR = timedelta(days=3)
-MAX_TRACKED = 400
+MAX_TRACKED = 300
 # Steam account_id of a player who hides their match data.
 ANONYMOUS = 4294967295
-# Seconds between parse requests (10 calls each, 60 calls a minute) and before the replay URLs are read.
-PARSE_GAP = 11
+# Seconds after the parse requests before the replay URLs are read.
 URL_WAIT = 20
-# Sequence numbers back from the newest match that random samples come from: about 3 to 20 hours.
-RANDOM_BACK = (200_000, 1_700_000)
+# OpenDota's billed calls: a parse request costs 10, a match 1.
+PARSE_COST = 10
+
+
+@dataclass(frozen=True)
+class Mode:
+    # Runs older than this are not requested (and seen IDs are forgotten a day later).
+    max_age: timedelta = timedelta(days=2)
+    # Recent runs read per tracked player, and how soon a player is read again.
+    history: int = 10
+    recheck: timedelta = timedelta(0)
+    # Sequence numbers back from the newest match that random samples come from (about 1.9 million a day).
+    random_back: tuple[int, int] = (200_000, 1_700_000)
+    # Seconds between parse requests: 60 anonymous calls a minute, 3000 paid.
+    parse_gap: float = 11
+    # Replays downloaded at once.
+    workers: int = 1
+
+
+REGULAR = Mode()
+# Valve keeps replays for about a week or more; older requests mostly fail and count as failed.
+BACKFILL = Mode(max_age=timedelta(days=7), history=20, recheck=timedelta(minutes=30),
+                random_back=(200_000, 12_500_000), parse_gap=0.25, workers=4)
 
 
 class SteamError(RuntimeError):
     pass
 
 
-def steam_get(http: httpx.Client, key: str, method: str, **params: Any) -> dict[str, Any]:
-    try:
-        response = http.get(f"{STEAM}/{method}/v1/", params={"key": key, **params})
-        response.raise_for_status()
-        result = response.json()["result"]
-    except (httpx.HTTPError, ValueError, KeyError) as error:
-        raise SteamError(f"{method} failed ({type(error).__name__})") from error
-    if not isinstance(result, dict):
-        raise SteamError(f"{method} returned no result")
-    return result
+def steam_get(http: httpx.Client, key: str, method: str, *, pause: Callable[[float], None] = time.sleep,
+              **params: Any) -> dict[str, Any]:
+    """One Steam call. Throttled (429) or failing (5xx) calls are tried again after 5, 15 and 45 seconds:
+    GetMatchHistoryBySequenceNum answers 429 after about a hundred quick calls (seen 2026-12-10)."""
+    for attempt in range(4):
+        try:
+            response = http.get(f"{STEAM}/{method}/v1/", params={"key": key, **params})
+            if (response.status_code == 429 or response.status_code >= 500) and attempt < 3:
+                pause(5 * 3**attempt)
+                continue
+            response.raise_for_status()
+            result = response.json()["result"]
+        except (httpx.HTTPError, ValueError, KeyError) as error:
+            raise SteamError(f"{method} failed ({type(error).__name__})") from error
+        if not isinstance(result, dict):
+            raise SteamError(f"{method} returned no result")
+        return result
+    raise AssertionError("unreachable")
 
 
 def latest_seq(http: httpx.Client, key: str) -> int:
@@ -87,22 +122,24 @@ def latest_seq(http: httpx.Client, key: str) -> int:
     return int(matches[0]["match_seq_num"])
 
 
-def by_seq(http: httpx.Client, key: str, seq: int, count: int = 100) -> list[dict[str, Any]]:
-    return steam_get(http, key, "GetMatchHistoryBySequenceNum", start_at_match_seq_num=seq,
+def by_seq(http: httpx.Client, key: str, seq: int, count: int = 100,
+           pause: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
+    return steam_get(http, key, "GetMatchHistoryBySequenceNum", pause=pause, start_at_match_seq_num=seq,
                      matches_requested=count).get("matches") or []
 
 
-def player_history(http: httpx.Client, key: str, account: int, count: int = 10) -> list[dict[str, Any]]:
-    return steam_get(http, key, "GetMatchHistory", account_id=account, game_mode=GAME_MODE,
+def player_history(http: httpx.Client, key: str, account: int, count: int = 10,
+                   pause: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
+    return steam_get(http, key, "GetMatchHistory", pause=pause, account_id=account, game_mode=GAME_MODE,
                      matches_requested=count).get("matches") or []
 
 
-def candidate(match: dict[str, Any], now: datetime) -> dict[str, Any] | None:
+def candidate(match: dict[str, Any], now: datetime, max_age: timedelta = REGULAR.max_age) -> dict[str, Any] | None:
     """A won, complete 4-player run of this mode without leavers, as {match_id, start_time, heroes, accounts}."""
     players = sorted(match.get("players") or [], key=lambda player: player.get("player_slot", 0))
     if (match.get("game_mode") != GAME_MODE or match.get("lobby_type") != LOBBY_TYPE
             or match.get("human_players") != 4 or len(players) != 4
-            or (match.get("start_time") or 0) < (now - MAX_AGE).timestamp()
+            or (match.get("start_time") or 0) < (now - max_age).timestamp()
             or not all((player.get("custom_game") or {}).get("winner") is True for player in players)
             or any(player.get("leaver_status") for player in players)):
         return None
@@ -113,49 +150,58 @@ def candidate(match: dict[str, Any], now: datetime) -> dict[str, Any] | None:
 
 
 def find_candidates(*, http: httpx.Client, key: str, state: dict[str, Any], now: datetime, random_calls: int,
-                    track_calls: int, rng: random.Random, sleep: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
+                    track_calls: int, rng: random.Random, mode: Mode = REGULAR, lookups: int = 40,
+                    sleep: Callable[[float], None] = time.sleep) -> list[dict[str, Any]]:
     """Runs to choose from: the tracked players' new runs (the longest-unchecked players first), then random samples
-    of the match sequence. Matches already seen are skipped."""
+    of the match sequence. Matches already seen are skipped. A tracked run's result needs one sequence call of its
+    own, so at most `lookups` are made, a second apart, newest first; the rest wait in the state for the next run."""
+    oldest = (now - mode.max_age).timestamp()
     seen = state.setdefault("seen", {})
     checked = state.setdefault("checked", {})
     tracked = state.setdefault("tracked", {})
     found: dict[int, dict[str, Any]] = {}
     top = latest_seq(http, key)
 
-    order = sorted(tracked, key=lambda account: checked.get(account, ""))[:track_calls]
-    wanted: dict[int, int] = {}  # match_id -> seq of the tracked players' unseen recent runs
+    due = _iso(now - mode.recheck)
+    order = sorted((account for account in tracked if checked.get(account, "") <= due),
+                   key=lambda account: checked.get(account, ""))[:track_calls]
+    # match_id -> seq of the tracked players' unseen recent runs, starting with those left from the last run
+    wanted: dict[int, int] = {int(match_id): seq for match_id, seq in state.pop("wanted", {}).items()
+                              if match_id not in seen}
     for account in order:
         try:
-            rows = player_history(http, key, int(account))
+            rows = player_history(http, key, int(account), mode.history, pause=sleep)
         except SteamError as error:
             print(f"Steam: history of a tracked player failed ({error})")
             continue
         checked[account] = _iso(now)
         for row in rows:
             if (str(row["match_id"]) not in seen and row.get("lobby_type") == LOBBY_TYPE
-                    and (row.get("start_time") or 0) >= (now - MAX_AGE).timestamp()):
+                    and (row.get("start_time") or 0) >= oldest):
                 wanted[int(row["match_id"])] = int(row["match_seq_num"])
         sleep(0.1)
-    for match_id, seq in wanted.items():
+    ordered = sorted(wanted.items(), key=lambda pair: -pair[1])
+    state["wanted"] = {str(match_id): seq for match_id, seq in ordered[lookups:lookups + 2000]}
+    for match_id, seq in ordered[:lookups]:
         try:
-            rows = by_seq(http, key, seq, 1)
+            rows = by_seq(http, key, seq, 1, pause=sleep)
         except SteamError as error:
             print(f"Steam: details of a tracked run failed ({error})")
             continue
-        if rows and int(rows[0]["match_id"]) == match_id and (entry := candidate(rows[0], now)):
+        if rows and int(rows[0]["match_id"]) == match_id and (entry := candidate(rows[0], now, mode.max_age)):
             found[match_id] = entry
         else:
             seen[str(match_id)] = _iso(now)  # lost or abandoned: never worth a look again
-        sleep(0.1)
+        sleep(1)
 
     for _ in range(random_calls):
         try:
-            rows = by_seq(http, key, top - rng.randint(*RANDOM_BACK))
+            rows = by_seq(http, key, top - rng.randint(*mode.random_back), pause=sleep)
         except SteamError as error:
             print(f"Steam: a random sample failed ({error})")
             continue
         for row in rows:
-            if str(row.get("match_id")) not in seen and (entry := candidate(row, now)):
+            if str(row.get("match_id")) not in seen and (entry := candidate(row, now, mode.max_age)):
                 found.setdefault(entry["match_id"], entry)
         sleep(0.1)
     return list(found.values())
@@ -212,20 +258,45 @@ def replay_url(client: Any, match_id: int, error_type: type[Exception]) -> str |
     return raw.get("replay_url") if isinstance(raw, dict) else None
 
 
+class Metered:
+    """An OpenDota client that counts billed calls and refuses any past the cap."""
+
+    def __init__(self, client: Any, cap: int, error_type: type[Exception] = LeagueCollectionError) -> None:
+        self.client, self.cap, self.error_type, self.units = client, cap, error_type, 0
+
+    @property
+    def capped(self) -> bool:
+        return self.units + PARSE_COST > self.cap
+
+    def _spend(self, units: int) -> None:
+        if self.units + units > self.cap:
+            raise self.error_type(f"billed-call cap reached ({self.cap})")
+        self.units += units
+
+    def request_parse(self, match_id: int) -> Any:
+        self._spend(PARSE_COST)
+        return self.client.request_parse(match_id)
+
+    def get_json(self, path: str) -> Any:
+        self._spend(1)
+        return self.client.get_json(path)
+
+
 def request_urls(client: Any, picked: list[dict[str, Any]], *, error_type: type[Exception],
+                 parse_gap: float = REGULAR.parse_gap,
                  sleep: Callable[[float], None] = time.sleep) -> tuple[dict[int, str], list[int]]:
-    """Replay URL per run that got one: a parse request each, PARSE_GAP apart, then one look at each match. Also the
+    """Replay URL per run that got one: a parse request each, parse_gap apart, then one look at each match. Also the
     runs asked for whose URL has not arrived yet."""
     asked = []
     for index, entry in enumerate(picked):
         if index:
-            sleep(PARSE_GAP)
+            sleep(parse_gap)
         try:
             client.request_parse(entry["match_id"])
             asked.append(entry["match_id"])
         except error_type as error:
             print(f"OpenDota: parse request for {entry['match_id']} failed ({error})")
-            if getattr(client, "free_exhausted", False):
+            if getattr(client, "free_exhausted", False) or getattr(client, "capped", False):
                 break
     if asked:
         sleep(URL_WAIT)
@@ -235,7 +306,8 @@ def request_urls(client: Any, picked: list[dict[str, Any]], *, error_type: type[
 
 def window_runs(data_dir: Path) -> list[dict[str, Any]]:
     runs = [_read(path) for path in (data_dir / PUBLIC / "runs").glob("*.json")]
-    return sorted((run for run in runs if run.get("m")), key=lambda run: (-run["t"], -run["m"]))
+    return sorted((run for run in runs if run.get("m") and run.get("lvl") == TOP_LEVEL),
+                  key=lambda run: (-run["t"], -run["m"]))
 
 
 def hero_counts(runs: Iterable[dict[str, Any]]) -> dict[int, int]:
@@ -252,13 +324,13 @@ def track(state: dict[str, Any], accounts: Iterable[int | None], now: datetime) 
             state.setdefault("tracked", {})[str(account)] = _iso(now)
 
 
-def prune(state: dict[str, Any], now: datetime) -> None:
+def prune(state: dict[str, Any], now: datetime, mode: Mode = REGULAR) -> None:
     tracked = {account: when for account, when in state.get("tracked", {}).items()
                if now - datetime.fromisoformat(when) < TRACK_FOR}
     state["tracked"] = dict(sorted(tracked.items(), key=lambda pair: pair[1], reverse=True)[:MAX_TRACKED])
     state["checked"] = {account: when for account, when in state.get("checked", {}).items() if account in state["tracked"]}
     state["seen"] = {match_id: when for match_id, when in state.get("seen", {}).items()
-                     if now - datetime.fromisoformat(when) < MAX_AGE + timedelta(days=1)}
+                     if now - datetime.fromisoformat(when) < mode.max_age + timedelta(days=1)}
 
 
 def build_pages(data_dir: Path, now: datetime) -> dict[str, int]:
@@ -266,8 +338,10 @@ def build_pages(data_dir: Path, now: datetime) -> dict[str, int]:
     hero's builds, newest first). Files are rewritten only when something besides the time changed."""
     root = data_dir / PUBLIC
     runs = window_runs(data_dir)
-    for run in runs[WINDOW:]:
-        (root / "runs" / f"{run['m']}.json").unlink(missing_ok=True)
+    keep = {f"{run['m']}.json" for run in runs[:WINDOW]}
+    for path in (root / "runs").glob("*.json"):
+        if path.name not in keep:  # past the window, or another difficulty
+            path.unlink()
     runs = runs[:WINDOW]
     rows: dict[int, list[dict[str, Any]]] = {}
     for run in runs:
@@ -291,54 +365,68 @@ def build_pages(data_dir: Path, now: datetime) -> dict[str, int]:
     return {"runs": len(runs), "heroes": len(rows)}
 
 
+def fetch_summary(http: httpx.Client, url: str, folder: Path, match_id: int) -> dict[str, Any]:
+    """Download a replay (a second time if the connection drops), read its summary and delete it."""
+    for attempt in range(2):
+        path = None
+        try:
+            path = _download(http, url, folder, match_id)
+            return extract_run(path)["summary"]
+        except httpx.TransportError:
+            if attempt:
+                raise
+        finally:
+            if path is not None:
+                path.unlink(missing_ok=True)
+    raise AssertionError("unreachable")
+
+
 def collect(*, data_dir: Path, state_path: Path, http: httpx.Client, key: str, client: Any, now: datetime,
             budget: int, random_calls: int, track_calls: int, rng: random.Random, constants: dict[str, Any],
-            error_type: type[Exception] = LeagueCollectionError,
+            mode: Mode = REGULAR, error_type: type[Exception] = LeagueCollectionError,
             sleep: Callable[[float], None] = time.sleep) -> dict[str, int]:
     state = _read(state_path)
-    prune(state, now)
+    prune(state, now, mode)
     runs = window_runs(data_dir)
     in_window = {str(run["m"]) for run in runs}
     for match_id in in_window:
         state.setdefault("seen", {}).setdefault(match_id, _iso(now))
     candidates = find_candidates(http=http, key=key, state=state, now=now, random_calls=random_calls,
-                                 track_calls=track_calls, rng=rng, sleep=sleep)
+                                 track_calls=track_calls, rng=rng, mode=mode, lookups=budget * 4, sleep=sleep)
     picked = choose(candidates, tracked=state.get("tracked", {}), hero_counts=hero_counts(runs[:WINDOW]), budget=budget)
     for entry in picked:
         state["seen"][str(entry["match_id"])] = _iso(now)
     # Runs asked for in the last run whose URL had not arrived: one more look each (1 call), then they are dropped.
     late = [entry for entry in state.pop("pending", {}).values()
-            if entry["start_time"] >= (now - MAX_AGE).timestamp()]
+            if entry["start_time"] >= (now - mode.max_age).timestamp()]
     urls = {entry["match_id"]: url for entry in late if (url := replay_url(client, entry["match_id"], error_type))}
-    fresh, waiting = request_urls(client, picked, error_type=error_type, sleep=sleep)
+    fresh, waiting = request_urls(client, picked, error_type=error_type, parse_gap=mode.parse_gap, sleep=sleep)
     urls.update(fresh)
     by_id = {entry["match_id"]: entry for entry in [*late, *picked]}
     state["pending"] = {str(match_id): by_id[match_id] for match_id in waiting}
     heroes_by_unit = hero_ids(constants)
     kept = other = failed = 0
-    with tempfile.TemporaryDirectory() as folder:
-        for entry in [*late, *picked]:
-            url = urls.get(entry["match_id"])
-            if not url:
-                continue
-            path = None
+    jobs = [entry for entry in [*late, *picked] if entry["match_id"] in urls]
+    with tempfile.TemporaryDirectory() as folder, ThreadPoolExecutor(max_workers=mode.workers) as pool:
+        futures = {pool.submit(fetch_summary, http, urls[entry["match_id"]], Path(folder), entry["match_id"]): entry
+                   for entry in jobs}
+        for future in as_completed(futures):
+            entry = futures[future]
             try:
-                path = _download(http, url, Path(folder), entry["match_id"])
-                summary = extract_run(path)["summary"]
+                summary = future.result()
             except (httpx.HTTPError, OSError, *REPLAY_ERRORS) as error:
                 failed += 1
                 print(f"Replay {entry['match_id']}: {type(error).__name__}: {error}")
                 continue
-            finally:
-                if path is not None:
-                    path.unlink(missing_ok=True)
             if not summary or not summary.get("won_game") or summary.get("ascension_level") != TOP_LEVEL:
+                if summary and summary.get("won_game") and summary.get("ascension_level") == TOP_LEVEL - 1:
+                    track(state, entry["accounts"], now)  # cleared the level below: likely to try the top one next
                 other += 1
                 continue
             _write(data_dir / PUBLIC / "runs" / f"{entry['match_id']}.json", compact(entry, summary, heroes_by_unit))
             track(state, entry["accounts"], now)
             kept += 1
-    prune(state, now)
+    prune(state, now, mode)
     _write(state_path, state)
     pages = build_pages(data_dir, now)
     return {"candidates": len(candidates), "picked": len(picked), "late": len(late), "urls": len(urls), "kept": kept,
@@ -346,29 +434,82 @@ def collect(*, data_dir: Path, state_path: Path, http: httpx.Client, key: str, c
             "tracked": len(state["tracked"]), **pages}
 
 
+def report(result: dict[str, int]) -> str:
+    return "全服出装: " + ", ".join(f"{name} {value}" for name, value in result.items())
+
+
+# Exit code of --backfill when it should not be run again: the window is full, the cap is spent or no runs are left.
+BACKFILL_DONE = 3
+
+
+def backfill(*, state_path: Path, run_id: str, max_units: int, minutes: float, budget: int, make_client: Callable[[], Any],
+             idle_rounds: int = 3, clock: Callable[[], float] = time.monotonic,
+             **collect_args: Any) -> bool:
+    """Collect rounds of `budget` runs in BACKFILL mode for `minutes`. Billed calls are counted per run_id in the
+    state file, so one workflow run that calls this several times stays under max_units. True when done."""
+    deadline = clock() + minutes * 60
+    idle = 0
+    while clock() < deadline:
+        state = _read(state_path)
+        spent = state.get("backfill", {}).get(run_id, 0)
+        if spent + budget * (PARSE_COST + 1) > max_units:
+            print(f"全服出装 backfill: {spent} of {max_units} billed calls spent; stopping")
+            return True
+        client = Metered(make_client(), max_units - spent)
+        result = collect(state_path=state_path, client=client, now=datetime.now(UTC), budget=budget, mode=BACKFILL,
+                         **collect_args)
+        state = _read(state_path)
+        state["backfill"] = {run_id: spent + client.units}  # older runs' counts are dropped
+        _write(state_path, state)
+        print(report({**result, "billed_calls": spent + client.units}), flush=True)
+        if result["runs"] >= WINDOW:
+            print("全服出装 backfill: the window is full")
+            return True
+        idle = idle + 1 if not result["picked"] else 0
+        if idle >= idle_rounds:
+            print("全服出装 backfill: no candidates left")
+            return True
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Collect top-difficulty public 迷乱奇境 builds")
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
     parser.add_argument("--state", type=Path, default=STATE)
-    parser.add_argument("--budget", type=int, default=10, help="runs to request from OpenDota (11 calls each)")
-    parser.add_argument("--random-calls", type=int, default=5, help="random Steam sequence samples (100 matches each)")
-    parser.add_argument("--track-calls", type=int, default=200, help="tracked players whose Steam history is read")
+    parser.add_argument("--budget", type=int, default=None,
+                        help="runs to request from OpenDota per run (per round with --backfill), 11 calls each")
+    parser.add_argument("--random-calls", type=int, default=None, help="random Steam sequence samples (100 matches each)")
+    parser.add_argument("--track-calls", type=int, default=100, help="tracked players whose Steam history is read")
+    parser.add_argument("--backfill", action="store_true", help="fill the window with OpenDota's paid key")
+    parser.add_argument("--minutes", type=float, default=10, help="--backfill: minutes to run")
+    parser.add_argument("--max-units", type=int, default=3_000, help="--backfill: cap of billed OpenDota calls")
+    parser.add_argument("--run-id", default="local", help="--backfill: the workflow run the cap counts for")
     args = parser.parse_args(argv)
     load_dotenv()
     key = os.getenv("STEAM_API_KEY")
     if not key:
         print("全服出装: STEAM_API_KEY is missing; nothing to do")
         return 0
-    now = datetime.now(UTC)
-    with (
-        httpx.Client(timeout=120.0, follow_redirects=True, headers={"User-Agent": "ustc-dota2-hall-of-fame/1.0"}) as http,
-        # Anonymous calls only: no paid fallback for this page.
-        OpenDotaLeagueClient(max_paid_calls=0) as client,
-    ):
-        result = collect(data_dir=args.data_dir, state_path=args.state, http=http, key=key, client=client, now=now,
-                         budget=args.budget, random_calls=args.random_calls, track_calls=args.track_calls,
-                         rng=random.Random(), constants=_read(CONSTANTS))
-    print("全服出装: " + ", ".join(f"{name} {value}" for name, value in result.items()))
+    common = {"data_dir": args.data_dir, "key": key, "track_calls": args.track_calls, "rng": random.Random(),
+              "constants": _read(CONSTANTS)}
+    with httpx.Client(timeout=120.0, follow_redirects=True,
+                      headers={"User-Agent": "ustc-dota2-hall-of-fame/1.0"}) as http:
+        if args.backfill:
+            api_key = os.getenv("OPENDOTA_API_KEY")
+            if not api_key:
+                print("全服出装 backfill: OPENDOTA_API_KEY is missing")
+                return 1
+            # Paid from the first call; the client's own count is only a backstop under the billed-call cap.
+            with OpenDotaLeagueClient(api_key=api_key, max_paid_calls=args.max_units, paid_only=True) as client:
+                done = backfill(state_path=args.state, run_id=args.run_id, max_units=args.max_units,
+                                minutes=args.minutes, budget=args.budget or 20, make_client=lambda: client, http=http,
+                                random_calls=args.random_calls or 10, **common)
+            return BACKFILL_DONE if done else 0
+        # Anonymous calls only: no paid fallback for the regular runs.
+        with OpenDotaLeagueClient(max_paid_calls=0) as client:
+            result = collect(state_path=args.state, http=http, client=client, now=datetime.now(UTC),
+                             budget=args.budget or 8, random_calls=args.random_calls or 5, **common)
+    print(report(result))
     return 0
 
 

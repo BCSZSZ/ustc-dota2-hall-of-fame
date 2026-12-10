@@ -11,8 +11,9 @@ const levels = [...new Set(stats.runs.map((run) => run.lvl))].sort((a, b) => a -
 const TABS = ["records", "matches", "clears", "players", "heroes", "builds", "public", "rooms", "bonus"];
 const state = {
   tab: "records", level: null, wonOnly: false, buildHero: "", player: "", bonusGame: "", shown: 50,
-  // 全服出装: the hero shown, the score above which builds are shown in full and counted, and the latest draw.
-  publicHero: null, detailMin: 200, statsMin: 150, publicDraw: 0,
+  // 全服出装: the hero shown, the score above which builds are shown in full and counted (set from the difficulty
+  // once the index is read), and the latest draw.
+  publicHero: null, detailMin: null, statsMin: null, publicDraw: 0,
 };
 const kills = (row) => row.ck + row.cap + row.eli;
 const resultText = (run) => (run.won ? "通关" : `止步第 ${run.rounds} 关`);
@@ -480,10 +481,16 @@ function renderPublic(view) {
   loadPublic("index.json").then(async (index) => {
     const heroes = Object.entries(index.heroes).map(([hero, count]) => [Number(hero), count]).sort((a, b) => b[1] - a[1]);
     if (!heroes.length) {
-      if (drawn === state.publicDraw) body.replaceChildren(el("p", { class: "empty" }, "全服对局还在收集，过几个小时再来看看。"));
+      if (drawn === state.publicDraw) body.replaceChildren(el("p", { class: "empty" },
+        `还没有收集到${index.level == null ? "最高难度" : levelName(index.level)}通关的全服对局：新难度刚推出，打通的人还不多，每 2 小时会再找一次。`));
       return;
     }
     if (!heroes.some(([hero]) => hero === state.publicHero)) state.publicHero = heroes[0][0];
+    // An even split of a won run scores 100 × (1 + 0.25 × level) (rpg_stats.scores): counted from there, shown in
+    // full from a third above it.
+    const even = 100 * (1 + 0.25 * index.level);
+    state.statsMin ??= even;
+    state.detailMin ??= Math.round((even * 4) / 3 / 10) * 10;
     const hero = state.publicHero;
     const { rows } = await loadPublic(`heroes/${hero}.json`);
     if (drawn !== state.publicDraw) return;
@@ -491,7 +498,7 @@ function renderPublic(view) {
     const counted = rows.filter((row) => row.score >= state.statsMin);
     body.replaceChildren(
       el("p", { class: "dim" }, `全服公开对局里${levelName(index.level)}难度通关的最近 ${index.runs} 局`,
-        index.first ? `（${day(index.first)}–${day(index.last)}）` : "", `，每局 4 名路人；每小时更新，最多保留 ${index.window} 局。`),
+        index.first ? `（${day(index.first)}–${day(index.last)}）` : "", `，每局 4 名路人；每 2 小时更新，最多保留 ${index.window} 局。`),
       el("div", { class: "public-heroes", role: "list" }, heroes.map(([id, count]) => el("button", {
         type: "button", role: "listitem", class: id === hero ? "active" : "", title: `${heroName(id)} · ${count} 条出装`,
         onclick: () => {

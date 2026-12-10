@@ -65,8 +65,11 @@ class OpenDotaLeagueClient:
         max_paid_calls: int = 250,
         timeout_seconds: float = 30.0,
         transport: httpx.BaseTransport | None = None,
+        paid_only: bool = False,
     ) -> None:
         self._api_key = api_key or None
+        # Use the key from the first call (its 3000 calls a minute), not only once the free quota is gone.
+        self._paid_only = paid_only
         self._max_paid_calls = max_paid_calls
         self._paid_calls = 0
         self._free_exhausted = False
@@ -164,11 +167,11 @@ class OpenDotaLeagueClient:
         raise AssertionError("unreachable")
 
     def get_json(self, path: str) -> Any:
-        return self._request(path, paid=self._free_exhausted)
+        return self._request(path, paid=self._paid_only or self._free_exhausted)
 
     def request_parse(self, match_id: int) -> Any:
         """Ask OpenDota to parse a match replay that has no parsed data yet."""
-        return self._request(f"/request/{match_id}", paid=self._free_exhausted, method="POST")
+        return self._request(f"/request/{match_id}", paid=self._paid_only or self._free_exhausted, method="POST")
 
 
 def normalise_match(raw: dict[str, Any], league_id: int) -> dict[str, Any]:

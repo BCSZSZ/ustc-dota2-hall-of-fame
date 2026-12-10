@@ -1,17 +1,18 @@
 name: Collect 全服出装 data
 
-# Hourly: find won public 迷乱奇境 runs with Steam, request up to 10 replay URLs from OpenDota (11 calls each),
-# read each replay's summary and keep the top-difficulty ones in site/rpg/data/public (the newest 1000 runs), then
+# Every 2 hours (about 100 runs a day): find won public 迷乱奇境 runs with Steam, request up to 8 replay URLs from
+# OpenDota (11 calls each),
+# read each replay's summary and keep the top-difficulty ones in site/rpg/data/public (the newest 500 runs), then
 # start a deploy when they changed. Writes only site/rpg/data/public; names and icons of new items come from the
 # next rpg.yml run (rpg_stats.py reads public/runs). Tracked players stay in the Actions cache, never in git.
 on:
   schedule:
-    - cron: "23 * * * *"
+    - cron: "23 */2 * * *"
   workflow_dispatch:
     inputs:
       budget:
         description: "Runs to request from OpenDota (11 calls each)"
-        default: "10"
+        default: "8"
 
 permissions:
   actions: write
@@ -53,7 +54,7 @@ jobs:
       - name: Collect public top-difficulty builds
         env:
           STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
-        run: python rpg_public.py --budget "${{ inputs.budget || '10' }}"
+        run: python rpg_public.py --budget "${{ inputs.budget || '8' }}"
 
       - name: Save tracked players
         if: always() && hashFiles('replays/rpg-public/state.json') != ''

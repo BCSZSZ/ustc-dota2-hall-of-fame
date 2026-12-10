@@ -163,9 +163,16 @@ def used_keys(runs: list[dict[str, Any]]) -> dict[str, set[str]]:
 
 
 def public_keys(data_dir: Path, keys: dict[str, set[str]]) -> dict[str, set[str]]:
-    """Add the keys of the 全服出装 builds (rpg_public.py: public/runs) so they get names and icons too."""
+    """Add the keys of the 全服出装 builds (rpg_public.py: public/runs) so they get names and icons too, and its
+    difficulty."""
+    level = _read(data_dir / "public" / "index.json").get("level")
+    if level is not None:
+        keys["level"].add(str(level))
     for path in (data_dir / "public" / "runs").glob("*.json"):
-        for player in _read(path).get("players", []):
+        run = _read(path)
+        if run.get("lvl") is not None:
+            keys["level"].add(str(run["lvl"]))
+        for player in run.get("players", []):
             keys["accolade"].update(player.get("titles") or [])
             for kind, loadouts in (("item", player.get("items") or []), ("souvenir", player.get("souv") or [])):
                 for item, affixes in loadouts:
