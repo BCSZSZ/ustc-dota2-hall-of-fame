@@ -2,7 +2,7 @@
 import {
   FINAL_BOSS, clock, data, dateTime, el, fmt, heroName, heroSrc, icon, itemTile, levelName, loadData, loadRun, methodLink, name,
   pct, playerName,
-} from "./rpg-core.js?v=2";
+} from "./rpg-core.js?v=3";
 
 const matchId = Number(new URLSearchParams(location.search).get("id"));
 const hero = document.getElementById("runHero");

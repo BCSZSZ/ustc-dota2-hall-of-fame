@@ -7,7 +7,7 @@
     <meta name="description" content="迷乱奇境英雄榜用到的全部数据口径、公式和规则。" />
     <title>说明 · 迷乱奇境英雄榜</title>
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./rpg.css?v=8" />
+    <link rel="stylesheet" href="./rpg.css?v=10" />
     <script>
       // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
       if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("../sw.js");
@@ -233,7 +233,8 @@
       <section class="panel methods-chapter" id="names">
         <h2>13. 中文名与图标</h2>
         <ul>
-          <li>难度、关卡、装备、纪念品、强化、技能、首领和称号的中文名都取自游戏自己的简体中文本地化文件（<code>dark_carnival_game_mode</code>、<code>abilities</code>、<code>items</code>）。英雄强化没有自己的名字，用技能名加它提升的数值命名。</li>
+          <li>难度、关卡、装备、纪念品、强化、技能、首领和称号的中文名都取自游戏自己的简体中文本地化文件：活动自己的 <code>addon_schinese</code>（纪念品和活动装备的名字只在这里，由 <a href="https://github.com/feng-yifan/cosmicchaos" target="_blank" rel="noopener">feng-yifan/cosmicchaos</a> 从游戏客户端提取），以及游戏本体的 <code>dark_carnival_game_mode</code>、<code>abilities</code>、<code>items</code>。英雄强化没有自己的名字，用技能名加它提升的数值命名。少数敌人技能在这些文件里都没有中文名，只能显示英文 ID。</li>
+          <li>鼠标悬停（手机上点一下）装备、纪念品或强化会显示游戏里的说明，数值取自游戏的数值文件：活动的装备、纪念品和强化来自 cosmicchaos 提取的 <code>npc_items_*</code>，普通装备来自游戏本体的 <code>items.txt</code>，邪异代价来自 <code>dark_carnival_game_mode_modifiers</code>。强化的数值按 1–4 级各有一档，5 级取第 4 档；出装卡片上的强化只显示它那一级的数值，统计列表里显示全部档位。邪异代价按强化等级成倍（1 级 −5 攻击速度，2 级 −10……），这是从游戏文件里「每级稀有度」的数值推断的。冷却时间和魔法消耗强化在游戏文件里对所有技能都是同一组数（8/12/16/20、4/6/8/10），按百分比减少显示，也是推断。</li>
           <li>图标优先用光荣榜已有的，其余从 Steam CDN 下载；活动独有的图标取自 <a href="https://github.com/feng-yifan/cosmicchaos" target="_blank" rel="noopener">feng-yifan/cosmicchaos</a>（从游戏客户端提取）。强化没有图标。缺的图标一天后再试。</li>
           <li>选手名字和光荣榜一致。</li>
         </ul>

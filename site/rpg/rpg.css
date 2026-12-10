@@ -1897,3 +1897,71 @@ h4 {
 .rate-list .rate small.compare {
   color: var(--teal-300);
 }
+
+/* Hover text of items, souvenirs and enchantments (rpg-core.js tip). */
+[data-tip] {
+  cursor: help;
+}
+
+.tip-box {
+  position: fixed;
+  z-index: 50;
+  width: min(340px, calc(100vw - 16px));
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 0.82rem;
+  line-height: 1.55;
+  background: var(--night-900);
+  box-shadow: var(--shadow);
+  pointer-events: none;
+}
+
+.tip-box[hidden] {
+  display: none;
+}
+
+.tip-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-bottom: 4px;
+}
+
+.tip-title strong {
+  color: var(--gold-300);
+  font-size: 0.92rem;
+}
+
+.tip-level {
+  color: var(--rarity);
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.tip-heading {
+  margin-top: 6px;
+  color: var(--teal-300);
+  font-weight: 700;
+}
+
+.tip-stat {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tip-stat span {
+  color: var(--muted);
+}
+
+.tip-stat b {
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.tip-box p {
+  margin: 4px 0 0;
+}

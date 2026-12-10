@@ -7,8 +7,11 @@ but never get a row, a record or a place on a board.
 
 names.json holds Valve's Simplified Chinese names for everything the runs mention (difficulties, rooms, items,
 souvenirs, enchantments, abilities, bosses, titles) and where each icon is. Names come from the game's own
-localization (dark_carnival_game_mode_schinese.txt plus the ability and item files); a hero enchantment has no name
-of its own and is named from its ability and the value it raises. Icons already on the site are reused; the rest
+localization: the event's addon_schinese.txt (extracted from the game client by feng-yifan/cosmicchaos; the only
+source of the souvenirs' and event items' names, checked 2026-12-10: dotabuff/d2vpkr and GameTracking-Dota2 have
+only the base game's files and the English addon file) first, then dark_carnival_game_mode_schinese.txt and the
+ability and item files from d2vpkr. A hero enchantment has no name of its own and is named from its ability and the
+value it raises. tips.json holds the hover text of items, souvenirs and enchantments (rpg_tips.py). Icons already on the site are reused; the rest
 are saved to site/rpg/img from Steam's CDN or, for event-only art, from feng-yifan/cosmicchaos (images extracted
 from the game client). Enchantments have no icon.
 """
@@ -25,6 +28,7 @@ from typing import Any
 import httpx
 from PIL import Image
 
+import rpg_tips
 from match_details import ABILITY_IMAGE_SIZE, IMAGE_CDN, ITEM_IMAGE_SIZE, LOCALIZATION_URL, _iso, _read, _write
 
 SITE = Path("site")
@@ -47,7 +51,8 @@ FULL_ROUNDS = 14  # rooms in a cleared run
 VALUE_LABELS = {"abilitycooldown": "冷却时间", "abilitymanacost": "魔法消耗", "abilitydamage": "伤害",
                 "abilitycastrange": "施法距离", "abilityduration": "持续时间", "abilitycharges": "充能次数",
                 "abilitychargerestoretime": "充能时间"}
-_PAIR = re.compile(r'^\s*"([^"]+)"\s*"(.*)"\s*$', re.MULTILINE)
+# A pair may end in a comment ("dota_ability_variable_armor" "护甲" // $armor).
+_PAIR = re.compile(r'^\s*"([^"]+)"\s*"(.*?)"\s*(?://.*)?$', re.MULTILINE)
 _TAGS = re.compile(r"<[^>]+>")
 
 
@@ -66,11 +71,11 @@ def read_localization(texts: list[str]) -> dict[str, str]:
 
 
 def _clean(text: str) -> str:
-    return _TAGS.sub("", text).strip().strip("：:").lstrip("%+").strip()
+    return _TAGS.sub("", text).replace("\\n", "").strip().strip("：:").lstrip("%+").strip()
 
 
 def lookup(table: dict[str, str], name: str) -> str | None:
-    for key in (name, f"DOTA_Tooltip_Ability_{name}"):
+    for key in (name, f"DOTA_Tooltip_Ability_{name}", f"DOTA_Item_{name.removeprefix('item_')}"):
         if (text := table.get(key.lower())) and _clean(text):
             return _clean(text)
     return None
@@ -116,23 +121,35 @@ def _values(table: dict[str, str], ability: str) -> list[str]:
             and not name.removeprefix(prefix).startswith(("description", "lore", "note", "shard", "scepter", "facet"))]
 
 
-def affix_name(table: dict[str, str], name: str) -> str | None:
+def affix_name(table: dict[str, str], name: str,
+               targets: dict[str, tuple[str, list[str]]] | None = None) -> str | None:
     """An enchantment's own name; else "<ability> · <values>" for item_dark_carnival_affix_<ability>_<values>, the
-    ability being a hero ability or a souvenir (relic_<name>); else "邪异 · <effect>" for an eldritch one."""
+    ability being a hero ability or a souvenir (relic_<name>); else "邪异 · <effect>" for an eldritch one. Where the
+    name's words do not lead to an ability (a souvenir without a description, Valve's own misspelling), targets
+    (rpg_tips.affix_targets: what the enchantment changes, from its KeyValues) names it."""
     short = name.removeprefix(AFFIX_PREFIX)
     if short.startswith("eldritch_") and (text := table.get(f"darkcarnival_eldritch_{short}_description")):
         return f"{lookup(table, 'DarkCarnival_ItemRarity_Eldritch') or '邪异'} · {_clean(re.sub(r'{[^}]*}点?|%|。', '', text))}"
     if own := lookup(table, name):
         return own
+    target = (targets or {}).get(name.lower())
+    target_labels = list(dict.fromkeys("等级" if var == "additional_levels" else found[0] for var in target[1]
+                                       if (found := rpg_tips.label(table, target[0], var, shared=True)) and found[0])
+                         ) if target else []
     parts = short.split("_")
     for cut in range(len(parts) - 1, 0, -1):
         head = "_".join(parts[:cut])
         # An ability has a description; a value's tooltip ("<ability>_<value>") does not.
         for ability in (head, f"{head}_dc", f"item_dark_carnival_{head}"):
+            words = parts[cut:]
+            # "<ability>_dc_<value>" names the event's own version of the ability, never a value called dc.
+            if words[0] == "dc":
+                continue
             if f"dota_tooltip_ability_{ability}_description" in table and (ability_text := lookup(table, ability)):
-                words = parts[cut:]
-                labels = ["等级"] if words == ["level"] else _value_labels(table, ability, words)
+                labels = ["等级"] if words == ["level"] else _value_labels(table, ability, words) or target_labels
                 return f"{ability_text} · {'/'.join(labels)}" if labels else ability_text
+    if target and (ability_text := lookup(table, target[0])):
+        return f"{ability_text} · {'/'.join(target_labels)}" if target_labels else ability_text
     return None
 
 
@@ -184,7 +201,8 @@ def public_keys(data_dir: Path, keys: dict[str, set[str]]) -> dict[str, set[str]
     return keys
 
 
-def build_names(table: dict[str, str], keys: dict[str, set[str]]) -> dict[str, dict[str, str]]:
+def build_names(table: dict[str, str], keys: dict[str, set[str]],
+                targets: dict[str, tuple[str, list[str]]] | None = None) -> dict[str, dict[str, str]]:
     """Chinese name per key; a key without one falls back to a readable form of its ID."""
     def name(kind: str, key: str) -> str | None:
         if kind == "level":
@@ -194,7 +212,7 @@ def build_names(table: dict[str, str], keys: dict[str, set[str]]) -> dict[str, d
             text = lookup(table, "DOTA_DarkCarnivalGameMode_AscensionName_Infinite")
             return text.replace("{d:ascension_level}", str(level - DIFFICULTY_NAMES + 1)) if text else None
         if kind == "affix":
-            return affix_name(table, key)
+            return affix_name(table, key, targets)
         if kind == "accolade":
             return lookup(table, f"DarkCarnival_PostGame_Accolade_{key}")
         return lookup(table, key)
@@ -423,13 +441,25 @@ def refresh(*, site: Path, http: httpx.Client, now: datetime) -> dict[str, int]:
     previous = _read(data_dir / "names.json")
     known = all(key in previous.get("names", {}).get(kind, {}) for kind, values in keys.items() for key in values)
     fresh = previous.get("generated_at_utc") and now - datetime.fromisoformat(previous["generated_at_utc"]) < NAMES_MAX_AGE
-    if known and fresh:
+    if known and fresh and (data_dir / "tips.json").exists():
         payload = previous
     else:
+        get = lambda url: http.get(url).raise_for_status().text  # noqa: E731
+        blocks, targets, modifiers = None, None, {}
         try:
-            texts = [http.get(LOCALIZATION_URL.format(group=group, language="schinese")).raise_for_status().text
-                     for group in LOCALIZATION_FILES]
-            names = build_names(read_localization(texts), keys)
+            blocks = rpg_tips.kv_blocks([get(url) for url in rpg_tips.KV_SOURCES])
+            targets = rpg_tips.affix_targets(blocks)
+            modifiers = rpg_tips.parse_modifiers(get(rpg_tips.MODIFIERS))
+        except httpx.HTTPError as error:
+            print(f"Item values: failed ({error}); keeping the previous tips")
+        try:
+            texts = [get(rpg_tips.ADDON_LOCALIZATION.format(language="schinese")),
+                     *(get(LOCALIZATION_URL.format(group=group, language="schinese")) for group in LOCALIZATION_FILES)]
+            table = read_localization(texts)
+            names = build_names(table, keys, targets)
+            if blocks is not None:
+                _write(data_dir / "tips.json", {"generated_at_utc": _iso(now),
+                                                "tips": rpg_tips.build_tips(table, blocks, modifiers, keys)})
         except httpx.HTTPError as error:
             print(f"Localization: failed ({error}); keeping the previous names")
             names = {kind: {**{key: key for key in values}, **previous.get("names", {}).get(kind, {})}

@@ -1,8 +1,8 @@
 // 迷乱奇境英雄榜: records, boards and build rates computed from data/stats.json (see rpg_stats.py).
 import {
-  FINAL_BOSS, clock, data, dateTime, day, el, fmt, heroIcon, heroName, heroSrc, icon, isEldritchCost, itemTile, levelClass, levelName,
+  FINAL_BOSS, clock, data, dateTime, day, el, fmt, heroIcon, heroName, heroSrc, icon, isEldritchCost, itemTile, levelClass, levelName, tip,
   loadData, methodLink, name, pct, playerName, runHref,
-} from "./rpg-core.js?v=2";
+} from "./rpg-core.js?v=3";
 
 const { stats } = await loadData(() => render());
 const TOP = 20; // rows a rate list shows before 展开全部
@@ -319,7 +319,7 @@ function rateList(kind, counts, total, line, compare = null) {
   let shown = TOP;
 
   function draw() {
-    list.replaceChildren(...entries.slice(0, shown).map(([key, entry]) => el("li", { style: `--rate:${(entry.count / total) * 100}%` },
+    list.replaceChildren(...entries.slice(0, shown).map(([key, entry]) => el("li", { style: `--rate:${(entry.count / total) * 100}%`, ...tip(kind, key) },
       entry.badge ?? icon(kind, key, { class: "item-icon" }) ?? el("span", { class: "item-icon blank" }),
       el("span", { class: "rate-main" },
         el("span", { class: "name" }, entry.label),
@@ -341,7 +341,7 @@ function rateList(kind, counts, total, line, compare = null) {
 // The most common keys of a counter, as icons with the name on hover.
 function topIcons(kind, counter, limit = 4) {
   return [...counter].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([key, count]) =>
-    icon(kind, key, { class: "mini-icon", title: `${name(kind, key)} ×${count}` }) ?? el("span", { class: "mini-text" }, name(kind, key)));
+    icon(kind, key, { class: "mini-icon", ...tip(kind, key, null, `×${count}`) }) ?? el("span", { class: "mini-text", ...tip(kind, key, null, `×${count}`) }, name(kind, key)));
 }
 
 const bump = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
@@ -407,7 +407,7 @@ function buildGrid(rows, baseline = null) {
   }
   const carriersLine = (key, value) => [el("span", { class: "dim" }, "装在"), topIcons("item", value.carriers.item), topIcons("souvenir", value.carriers.souvenir)];
   const enchantLine = (key, value) => (value.enchants.size
-    ? [el("span", { class: "dim" }, "常见强化"), [...value.enchants].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([affix]) => el("span", { class: "mini-text" }, affixLabel(affix)))]
+    ? [el("span", { class: "dim" }, "常见强化"), [...value.enchants].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([affix]) => el("span", { class: "mini-text", ...tip("affix", affix) }, affixLabel(affix)))]
     : el("span", { class: "dim" }, "通常不带强化"));
 
   // A souvenir's enchantments (affix_relic_<souvenir>_...) are put on other items.
@@ -415,7 +415,7 @@ function buildGrid(rows, baseline = null) {
     const prefix = key.replace("item_dark_carnival_relic_", "item_dark_carnival_affix_relic_") + "_";
     const own = [...enchants].filter(([affix]) => affix.startsWith(prefix)).sort((a, b) => b[1].count - a[1].count).slice(0, 2);
     return own.length
-      ? [el("span", { class: "dim" }, "它的强化"), own.map(([affix, entry]) => el("span", { class: "mini-text" }, `${entry.label.replace(/^.+? · /, "")} ×${entry.count}`))]
+      ? [el("span", { class: "dim" }, "它的强化"), own.map(([affix, entry]) => el("span", { class: "mini-text", ...tip("affix", affix) }, `${entry.label.replace(/^.+? · /, "")} ×${entry.count}`))]
       : el("span", { class: "dim" }, "还没人强化过它");
   };
   return el("div", { class: "build-grid" },
