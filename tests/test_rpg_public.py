@@ -53,7 +53,7 @@ def test_runs_with_tracked_players_come_first_then_heroes_short_of_builds() -> N
     plain = candidate(steam_match(1, accounts=(1, 2, 3, 4)), NOW)
     tracked = candidate(steam_match(2, accounts=(1, 2, 3, 4)), NOW) | {"accounts": [21, 2, 3, 4]}
     rare = candidate(steam_match(3, heroes=(90, 91, 92, 93), accounts=(1, 2, 3, 4)), NOW)
-    picked = choose([plain, rare, tracked], tracked={"21": "x"}, hero_counts={1: 60, 2: 60, 3: 60, 4: 60}, budget=2)
+    picked = choose([plain, rare, tracked], tracked={"21": TOP}, hero_counts={1: 60, 2: 60, 3: 60, 4: 60}, budget=2)
     assert [entry["match_id"] for entry in picked] == [2, 3]
 
 
@@ -102,9 +102,11 @@ def test_the_window_keeps_the_newest_runs_and_writes_one_file_per_hero(tmp_path:
 
 def test_prune_drops_stale_players_and_old_seen_runs() -> None:
     old, fresh = (NOW - timedelta(days=4)).isoformat(), (NOW - timedelta(hours=1)).isoformat()
-    state = {"tracked": {"1": old, "2": fresh}, "checked": {"1": fresh, "2": fresh}, "seen": {"5": old, "6": fresh}}
+    # 3 cleared only a level the top one no longer follows from (tracked before TOP_LEVEL changed).
+    state = {"tracked": {"1": old, "2": fresh, "3": fresh}, "levels": {"1": TOP, "2": TOP - 1, "3": TOP - 2},
+             "checked": {"1": fresh, "2": fresh}, "seen": {"5": old, "6": fresh}}
     prune(state, NOW)
-    assert state == {"tracked": {"2": fresh}, "checked": {"2": fresh}, "seen": {"6": fresh}}
+    assert state == {"tracked": {"2": fresh}, "levels": {"2": TOP - 1}, "checked": {"2": fresh}, "seen": {"6": fresh}}
 
 
 class FakeOpenDota:
@@ -206,22 +208,22 @@ def test_a_backfill_stops_when_the_window_is_full_and_counts_calls_per_workflow_
         calls.append(budget)
         assert mode is BACKFILL
         client.request_parse(1)
-        return {"picked": budget, "runs": rpg_public.WINDOW - 2 + len(calls)}
+        return {"picked": budget, "kept": 1, "runs": rpg_public.WINDOW - 2 + len(calls)}
 
     monkeypatch.setattr(rpg_public, "collect", fake_collect)
     state = tmp_path / "state.json"
-    state.write_text(json.dumps({"backfill": {"old": 500}}), encoding="utf-8")
+    state.write_text(json.dumps({"backfill": {"old": {"units": 500, "kept": 9}}}), encoding="utf-8")
     ticks = iter(range(100))
     done = backfill(state_path=state, run_id="r1", max_units=1000, minutes=60, budget=5,
                     make_client=lambda: FakeOpenDota({}), clock=lambda: next(ticks))
     assert done is True and calls == [5, 5]
-    assert json.loads(state.read_text(encoding="utf-8"))["backfill"] == {"r1": 20}
+    assert json.loads(state.read_text(encoding="utf-8"))["backfill"] == {"r1": {"units": 20, "kept": 2}}
 
 
 def test_a_backfill_stops_before_a_round_would_pass_the_cap(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(rpg_public, "collect", lambda **kwargs: pytest.fail("no round fits under the cap"))
     state = tmp_path / "state.json"
-    state.write_text(json.dumps({"backfill": {"r1": 950}}), encoding="utf-8")
+    state.write_text(json.dumps({"backfill": {"r1": {"units": 950, "kept": 0}}}), encoding="utf-8")
     assert backfill(state_path=state, run_id="r1", max_units=1000, minutes=60, budget=5,
                     make_client=lambda: FakeOpenDota({}), clock=lambda: 0) is True
 
@@ -268,3 +270,31 @@ def test_tracked_runs_past_the_lookup_limit_wait_for_the_next_run() -> None:
                                            rng=random.Random(1), lookups=2, sleep=lambda seconds: None)
     assert sorted(entry["match_id"] for entry in found) == [2, 3]  # the newest first
     assert state["wanted"] == {"1": 1001}
+
+
+def test_a_backfill_stops_once_it_kept_the_target(tmp_path: Path, monkeypatch) -> None:
+    rounds = []
+
+    def fake_collect(*, client, budget, **rest):
+        rounds.append(budget)
+        return {"picked": budget, "kept": 2, "runs": 10}
+
+    monkeypatch.setattr(rpg_public, "collect", fake_collect)
+    state = tmp_path / "state.json"
+    ticks = iter(range(100))
+    assert backfill(state_path=state, run_id="r1", max_units=1000, minutes=60, budget=5, target=3,
+                    make_client=lambda: FakeOpenDota({}), clock=lambda: next(ticks)) is True
+    assert len(rounds) == 2
+    # Called again in the same workflow run (the next pass): nothing more to do.
+    assert backfill(state_path=state, run_id="r1", max_units=1000, minutes=60, budget=5, target=3,
+                    make_client=lambda: FakeOpenDota({}), clock=lambda: 0) is True
+    assert len(rounds) == 2
+
+
+def test_runs_with_players_seen_on_the_top_level_come_before_those_seen_one_level_lower() -> None:
+    lower = candidate(steam_match(1, accounts=(31, 2, 3, 4)), NOW)
+    top = candidate(steam_match(2, accounts=(41, 2, 3, 4)), NOW)
+    old = candidate(steam_match(3, accounts=(51, 52, 53, 54)), NOW)
+    picked = choose([old, lower, top], tracked={"31": TOP - 1, "41": TOP, "51": TOP - 2, "52": TOP - 2},
+                    hero_counts={}, budget=3)
+    assert [entry["match_id"] for entry in picked] == [2, 1, 3]

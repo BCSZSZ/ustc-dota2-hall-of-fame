@@ -1,19 +1,22 @@
 name: Backfill 全服出装 data
 
-# Not in use for now (the window fills from the regular runs). Run by hand to fill the 全服出装 window (the newest
-# top-difficulty runs) with OpenDota's paid key instead of waiting for the anonymous runs every 2 hours. Each 10-minute pass runs `rpg_public.py --backfill` (rounds of 20
-# runs, a week back, 4 downloads at once), then commits and deploys what it found. It stops when the window is full, no
-# runs are left, the cap of billed OpenDota calls is spent (a run costs 11) or the hours are up. It shares the
+# Run by hand to add top-difficulty runs to the 全服出装 window with OpenDota's paid key instead of waiting for the
+# anonymous runs every 2 hours. Each 10-minute pass runs `rpg_public.py --backfill` (rounds of 30 runs, a week back,
+# 8 downloads at once), then commits and deploys what it found. It stops when `target` runs are kept (0: when the
+# window is full), no runs are left, the cap of billed OpenDota calls is spent (a run costs 11) or the hours are up. It shares the
 # regular workflow's concurrency group, so the two never write at once.
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: "Top-difficulty runs to add (0: until the window is full)"
+        default: "200"
       max_units:
         description: "Cap of billed OpenDota calls for this run (11 per replay)"
-        default: "3000"
+        default: "20000"
       hours:
-        description: "Hours to run at most (up to 1.5)"
-        default: "1"
+        description: "Hours to run at most (up to 5.5)"
+        default: "5"
 
 permissions:
   actions: write
@@ -26,7 +29,7 @@ concurrency:
 jobs:
   backfill:
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 350
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
@@ -59,6 +62,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           MAX_UNITS: ${{ inputs.max_units }}
+          TARGET: ${{ inputs.target }}
           HOURS: ${{ inputs.hours }}
         run: |
           git config user.name "github-actions[bot]"
@@ -82,11 +86,11 @@ jobs:
             done
             return 1
           }
-          passes=$(python -c "import os; print(max(1, min(9, int(float(os.environ.get('HOURS') or 1) * 60 // 10))))")
+          passes=$(python -c "import os; print(max(1, min(33, int(float(os.environ.get('HOURS') or 5) * 60 // 10))))")
           for pass in $(seq 1 "$passes"); do
             echo "::group::Pass $pass of $passes"
             set +e
-            python rpg_public.py --backfill --minutes 10 --max-units "${MAX_UNITS:-3000}" --run-id "$GITHUB_RUN_ID"
+            python rpg_public.py --backfill --minutes 10 --max-units "${MAX_UNITS:-20000}" --target "${TARGET:-200}" --run-id "$GITHUB_RUN_ID"
             code=$?
             set -e
             echo "::endgroup::"

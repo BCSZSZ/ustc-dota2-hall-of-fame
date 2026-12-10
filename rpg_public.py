@@ -88,7 +88,7 @@ class Mode:
 REGULAR = Mode()
 # Valve keeps replays for about a week or more; older requests mostly fail and count as failed.
 BACKFILL = Mode(max_age=timedelta(days=7), history=20, recheck=timedelta(minutes=30),
-                random_back=(200_000, 12_500_000), parse_gap=0.25, workers=4)
+                random_back=(200_000, 12_500_000), parse_gap=0.25, workers=8)
 
 
 class SteamError(RuntimeError):
@@ -207,15 +207,17 @@ def find_candidates(*, http: httpx.Client, key: str, state: dict[str, Any], now:
     return list(found.values())
 
 
-def choose(candidates: list[dict[str, Any]], *, tracked: dict[str, str], hero_counts: dict[int, int],
+def choose(candidates: list[dict[str, Any]], *, tracked: dict[str, int], hero_counts: dict[int, int],
            budget: int) -> list[dict[str, Any]]:
-    """The budget's worth of runs most likely to be on the top difficulty (tracked players in them), then the ones
-    with the most heroes still short of HERO_TARGET builds, then the newest."""
+    """The budget's worth of runs most likely to be on the top difficulty (tracked players in them, by the level
+    they were seen clearing: 2 for the top one, 1 for the one below), then the ones with the most heroes still short
+    of HERO_TARGET builds, then the newest."""
     def need(entry: dict[str, Any]) -> float:
         return sum(max(0, HERO_TARGET - hero_counts.get(hero, 0)) for hero in entry["heroes"]) / HERO_TARGET
 
     def known(entry: dict[str, Any]) -> int:
-        return sum(1 for account in entry["accounts"] if account is not None and str(account) in tracked)
+        return sum({TOP_LEVEL: 2, TOP_LEVEL - 1: 1}.get(tracked.get(str(account)), 0)
+                   for account in entry["accounts"] if account is not None)
 
     ranked = sorted(candidates, key=lambda entry: (-known(entry), -need(entry), -entry["start_time"]))
     picked: list[dict[str, Any]] = []
@@ -318,16 +320,22 @@ def hero_counts(runs: Iterable[dict[str, Any]]) -> dict[int, int]:
     return counts
 
 
-def track(state: dict[str, Any], accounts: Iterable[int | None], now: datetime) -> None:
+def track(state: dict[str, Any], accounts: Iterable[int | None], now: datetime, level: int = TOP_LEVEL) -> None:
+    """Follow these players, remembering the highest level they were seen clearing."""
+    levels = state.setdefault("levels", {})
     for account in accounts:
         if account is not None:
             state.setdefault("tracked", {})[str(account)] = _iso(now)
+            levels[str(account)] = max(level, levels.get(str(account), level))
 
 
 def prune(state: dict[str, Any], now: datetime, mode: Mode = REGULAR) -> None:
+    # Players of older levels (followed before TOP_LEVEL changed) are dropped.
+    levels = state.get("levels", {})
     tracked = {account: when for account, when in state.get("tracked", {}).items()
-               if now - datetime.fromisoformat(when) < TRACK_FOR}
+               if now - datetime.fromisoformat(when) < TRACK_FOR and levels.get(account, -1) >= TOP_LEVEL - 1}
     state["tracked"] = dict(sorted(tracked.items(), key=lambda pair: pair[1], reverse=True)[:MAX_TRACKED])
+    state["levels"] = {account: level for account, level in levels.items() if account in state["tracked"]}
     state["checked"] = {account: when for account, when in state.get("checked", {}).items() if account in state["tracked"]}
     state["seen"] = {match_id: when for match_id, when in state.get("seen", {}).items()
                      if now - datetime.fromisoformat(when) < mode.max_age + timedelta(days=1)}
@@ -393,7 +401,7 @@ def collect(*, data_dir: Path, state_path: Path, http: httpx.Client, key: str, c
         state.setdefault("seen", {}).setdefault(match_id, _iso(now))
     candidates = find_candidates(http=http, key=key, state=state, now=now, random_calls=random_calls,
                                  track_calls=track_calls, rng=rng, mode=mode, lookups=budget * 4, sleep=sleep)
-    picked = choose(candidates, tracked=state.get("tracked", {}), hero_counts=hero_counts(runs[:WINDOW]), budget=budget)
+    picked = choose(candidates, tracked=state.get("levels", {}), hero_counts=hero_counts(runs[:WINDOW]), budget=budget)
     for entry in picked:
         state["seen"][str(entry["match_id"])] = _iso(now)
     # Runs asked for in the last run whose URL had not arrived: one more look each (1 call), then they are dropped.
@@ -420,7 +428,8 @@ def collect(*, data_dir: Path, state_path: Path, http: httpx.Client, key: str, c
                 continue
             if not summary or not summary.get("won_game") or summary.get("ascension_level") != TOP_LEVEL:
                 if summary and summary.get("won_game") and summary.get("ascension_level") == TOP_LEVEL - 1:
-                    track(state, entry["accounts"], now)  # cleared the level below: likely to try the top one next
+                    # Cleared the level below: likely to try the top one next.
+                    track(state, entry["accounts"], now, TOP_LEVEL - 1)
                 other += 1
                 continue
             _write(data_dir / PUBLIC / "runs" / f"{entry['match_id']}.json", compact(entry, summary, heroes_by_unit))
@@ -443,15 +452,20 @@ BACKFILL_DONE = 3
 
 
 def backfill(*, state_path: Path, run_id: str, max_units: int, minutes: float, budget: int, make_client: Callable[[], Any],
-             idle_rounds: int = 3, clock: Callable[[], float] = time.monotonic,
+             target: int = 0, idle_rounds: int = 3, clock: Callable[[], float] = time.monotonic,
              **collect_args: Any) -> bool:
-    """Collect rounds of `budget` runs in BACKFILL mode for `minutes`. Billed calls are counted per run_id in the
-    state file, so one workflow run that calls this several times stays under max_units. True when done."""
+    """Collect rounds of `budget` runs in BACKFILL mode for `minutes`. Billed calls and runs kept are counted per
+    run_id in the state file, so one workflow run that calls this several times stays under max_units and stops after
+    `target` runs kept (0: when the window is full). True when done."""
     deadline = clock() + minutes * 60
     idle = 0
     while clock() < deadline:
         state = _read(state_path)
-        spent = state.get("backfill", {}).get(run_id, 0)
+        counts = state.get("backfill", {}).get(run_id, {})
+        spent, kept = counts.get("units", 0), counts.get("kept", 0)
+        if target and kept >= target:
+            print(f"全服出装 backfill: {kept} runs kept, the target of {target} is reached")
+            return True
         if spent + budget * (PARSE_COST + 1) > max_units:
             print(f"全服出装 backfill: {spent} of {max_units} billed calls spent; stopping")
             return True
@@ -459,9 +473,13 @@ def backfill(*, state_path: Path, run_id: str, max_units: int, minutes: float, b
         result = collect(state_path=state_path, client=client, now=datetime.now(UTC), budget=budget, mode=BACKFILL,
                          **collect_args)
         state = _read(state_path)
-        state["backfill"] = {run_id: spent + client.units}  # older runs' counts are dropped
+        spent, kept = spent + client.units, kept + result["kept"]
+        state["backfill"] = {run_id: {"units": spent, "kept": kept}}  # older runs' counts are dropped
         _write(state_path, state)
-        print(report({**result, "billed_calls": spent + client.units}), flush=True)
+        print(report({**result, "billed_calls": spent, "kept_in_backfill": kept}), flush=True)
+        if target and kept >= target:
+            print(f"全服出装 backfill: {kept} runs kept, the target of {target} is reached")
+            return True
         if result["runs"] >= WINDOW:
             print("全服出装 backfill: the window is full")
             return True
@@ -484,6 +502,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--minutes", type=float, default=10, help="--backfill: minutes to run")
     parser.add_argument("--max-units", type=int, default=3_000, help="--backfill: cap of billed OpenDota calls")
     parser.add_argument("--run-id", default="local", help="--backfill: the workflow run the cap counts for")
+    parser.add_argument("--target", type=int, default=0, help="--backfill: stop after this many runs kept (0: window full)")
     args = parser.parse_args(argv)
     load_dotenv()
     key = os.getenv("STEAM_API_KEY")
@@ -502,7 +521,7 @@ def main(argv: list[str] | None = None) -> int:
             # Paid from the first call; the client's own count is only a backstop under the billed-call cap.
             with OpenDotaLeagueClient(api_key=api_key, max_paid_calls=args.max_units, paid_only=True) as client:
                 done = backfill(state_path=args.state, run_id=args.run_id, max_units=args.max_units,
-                                minutes=args.minutes, budget=args.budget or 20, make_client=lambda: client, http=http,
+                                minutes=args.minutes, budget=args.budget or 30, target=args.target, make_client=lambda: client, http=http,
                                 random_calls=args.random_calls or 10, **common)
             return BACKFILL_DONE if done else 0
         # Anonymous calls only: no paid fallback for the regular runs.
