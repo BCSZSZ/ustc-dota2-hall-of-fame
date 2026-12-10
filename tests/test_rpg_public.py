@@ -298,3 +298,26 @@ def test_runs_with_players_seen_on_the_top_level_come_before_those_seen_one_leve
     picked = choose([old, lower, top], tracked={"31": TOP - 1, "41": TOP, "51": TOP - 2, "52": TOP - 2},
                     hero_counts={}, budget=3)
     assert [entry["match_id"] for entry in picked] == [2, 1, 3]
+
+
+def test_without_steam_s_newest_match_the_tracked_players_still_count() -> None:
+    state = {"tracked": {"31": NOW.isoformat()}}
+    history = [{"match_id": 2, "match_seq_num": 1002, "start_time": T, "lobby_type": 12}]
+    sampled = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if "account_id" in params:
+            return httpx.Response(200, json={"result": {"matches": history}})
+        if "start_at_match_seq_num" not in params:
+            return httpx.Response(522)  # Cloudflare: Steam's server is not answering
+        sampled.append(int(params["matches_requested"]))
+        return httpx.Response(200, json={"result": {"matches": [steam_match(int(params["start_at_match_seq_num"]) - 1000)]}})
+
+    pauses = []
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http:
+        found = rpg_public.find_candidates(http=http, key="k", state=state, now=NOW, random_calls=3, track_calls=10,
+                                           rng=random.Random(1), lookups=5, sleep=pauses.append)
+    assert [entry["match_id"] for entry in found] == [2]
+    assert sampled == [1]  # the tracked run's own lookup, no random samples
+    assert [pause for pause in pauses if pause >= 5] == [5, 15, 45]

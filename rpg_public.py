@@ -46,8 +46,8 @@ from match_details import _iso, _read, _write
 from rpg import GAME_MODE, LOBBY_TYPE, _download
 from rpg_replay import REPLAY_ERRORS, extract_run
 from rpg_stats import _loadout, hero_ids, run_heroes, scores
+from steam_api import SteamError, steam_get
 
-STEAM = "https://api.steampowered.com/IDOTA2Match_570"
 DATA_DIR = Path("site/rpg/data")
 PUBLIC = "public"
 STATE = Path("replays/rpg-public/state.json")
@@ -91,33 +91,10 @@ BACKFILL = Mode(max_age=timedelta(days=7), history=20, recheck=timedelta(minutes
                 random_back=(200_000, 12_500_000), parse_gap=0.25, workers=8)
 
 
-class SteamError(RuntimeError):
-    pass
-
-
-def steam_get(http: httpx.Client, key: str, method: str, *, pause: Callable[[float], None] = time.sleep,
-              **params: Any) -> dict[str, Any]:
-    """One Steam call. Throttled (429) or failing (5xx) calls are tried again after 5, 15 and 45 seconds:
-    GetMatchHistoryBySequenceNum answers 429 after about a hundred quick calls (seen 2026-12-10)."""
-    for attempt in range(4):
-        try:
-            response = http.get(f"{STEAM}/{method}/v1/", params={"key": key, **params})
-            if (response.status_code == 429 or response.status_code >= 500) and attempt < 3:
-                pause(5 * 3**attempt)
-                continue
-            response.raise_for_status()
-            result = response.json()["result"]
-        except (httpx.HTTPError, ValueError, KeyError) as error:
-            raise SteamError(f"{method} failed ({type(error).__name__})") from error
-        if not isinstance(result, dict):
-            raise SteamError(f"{method} returned no result")
-        return result
-    raise AssertionError("unreachable")
-
-
-def latest_seq(http: httpx.Client, key: str) -> int:
-    matches = steam_get(http, key, "GetMatchHistory", game_mode=GAME_MODE, matches_requested=1).get("matches") or []
-    if not matches:
+def latest_seq(http: httpx.Client, key: str, pause: Callable[[float], None] = time.sleep) -> int:
+    matches = steam_get(http, key, "GetMatchHistory", pause=pause, game_mode=GAME_MODE,
+                        matches_requested=1).get("matches") or []
+    if not matches or not matches[0].get("match_seq_num"):
         raise SteamError("GetMatchHistory listed no match")
     return int(matches[0]["match_seq_num"])
 
@@ -160,7 +137,12 @@ def find_candidates(*, http: httpx.Client, key: str, state: dict[str, Any], now:
     checked = state.setdefault("checked", {})
     tracked = state.setdefault("tracked", {})
     found: dict[int, dict[str, Any]] = {}
-    top = latest_seq(http, key)
+    # Without the newest sequence number there is nothing to sample from; the tracked players still count.
+    try:
+        top: int | None = latest_seq(http, key, pause=sleep)
+    except SteamError as error:
+        print(f"Steam: the newest match failed ({error}); no random samples this run")
+        top = None
 
     due = _iso(now - mode.recheck)
     order = sorted((account for account in tracked if checked.get(account, "") <= due),
@@ -176,8 +158,8 @@ def find_candidates(*, http: httpx.Client, key: str, state: dict[str, Any], now:
             continue
         checked[account] = _iso(now)
         for row in rows:
-            if (str(row["match_id"]) not in seen and row.get("lobby_type") == LOBBY_TYPE
-                    and (row.get("start_time") or 0) >= oldest):
+            if (row.get("match_id") and row.get("match_seq_num") and str(row["match_id"]) not in seen
+                    and row.get("lobby_type") == LOBBY_TYPE and (row.get("start_time") or 0) >= oldest):
                 wanted[int(row["match_id"])] = int(row["match_seq_num"])
         sleep(0.1)
     ordered = sorted(wanted.items(), key=lambda pair: -pair[1])
@@ -188,13 +170,13 @@ def find_candidates(*, http: httpx.Client, key: str, state: dict[str, Any], now:
         except SteamError as error:
             print(f"Steam: details of a tracked run failed ({error})")
             continue
-        if rows and int(rows[0]["match_id"]) == match_id and (entry := candidate(rows[0], now, mode.max_age)):
+        if rows and int(rows[0].get("match_id") or 0) == match_id and (entry := candidate(rows[0], now, mode.max_age)):
             found[match_id] = entry
         else:
             seen[str(match_id)] = _iso(now)  # lost or abandoned: never worth a look again
         sleep(1)
 
-    for _ in range(random_calls):
+    for _ in range(random_calls if top is not None else 0):
         try:
             rows = by_seq(http, key, top - rng.randint(*mode.random_back), pause=sleep)
         except SteamError as error:

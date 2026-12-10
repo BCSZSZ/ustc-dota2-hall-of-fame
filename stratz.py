@@ -50,13 +50,28 @@ def stratz_client(token: str) -> httpx.Client:
 # A 403 names the minutes until one frees up; each client waits for that once.
 IP_LIMIT = re.compile(r"frees up in (\d+) minute")
 MAX_IP_WAIT_MINUTES = 6
+# A server error or dropped connection is tried again after 5 and 15 seconds.
+SERVER_ERROR_PAUSES = (5, 15)
 
 
-def post_graphql(http: httpx.Client, query: str, variables: dict[str, Any] | None = None, *, sleep=time.sleep) -> dict[str, Any]:
-    for attempt in range(2):
-        response = http.post(STRATZ_URL, json={"query": query, "variables": variables or {}})
+def post_graphql(http: httpx.Client, query: str, variables: dict[str, Any] | None = None, *, sleep=None) -> dict[str, Any]:
+    sleep = sleep or time.sleep
+    retries = 0
+    while True:
+        try:
+            response = http.post(STRATZ_URL, json={"query": query, "variables": variables or {}})
+        except httpx.TransportError:
+            if retries == len(SERVER_ERROR_PAUSES):
+                raise
+            sleep(SERVER_ERROR_PAUSES[retries])
+            retries += 1
+            continue
+        if response.status_code >= 500 and retries < len(SERVER_ERROR_PAUSES):
+            sleep(SERVER_ERROR_PAUSES[retries])
+            retries += 1
+            continue
         limit = IP_LIMIT.search(response.text) if response.status_code == 403 else None
-        if limit and attempt == 0 and not getattr(http, "_stratz_waited", False) and int(limit[1]) <= MAX_IP_WAIT_MINUTES:
+        if limit and not getattr(http, "_stratz_waited", False) and int(limit[1]) <= MAX_IP_WAIT_MINUTES:
             http._stratz_waited = True
             print(f"STRATZ: IP address limit, waiting {limit[1]} minutes for a free slot")
             sleep((int(limit[1]) + 0.5) * 60)
@@ -68,7 +83,6 @@ def post_graphql(http: httpx.Client, query: str, variables: dict[str, Any] | Non
         if payload.get("errors"):
             raise StratzError(payload["errors"][0].get("message", "GraphQL error"))
         return payload.get("data") or {}
-    raise StratzError("STRATZ IP address limit")
 
 
 # STRATZ's seasonLeaderboardRank is empty for every league player, so only the medal is read.

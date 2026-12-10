@@ -5,6 +5,7 @@ import httpx
 import pytest
 
 from collector import (
+    SEASON_START,
     LeagueCollectionError,
     OpenDotaLeagueClient,
     _apply_stratz_ranks,
@@ -390,3 +391,64 @@ def test_stratz_medals_are_stored_beside_opendota_and_kept_when_stratz_fails() -
     assert payload["opendota_leaderboard_ranks"] == {}
     _apply_stratz_ranks(payload, None, {accounts[2]: 54, "1": 30})
     assert payload["stratz_rank_tiers"] == {accounts[2]: 54}
+
+
+SEASON = SEASON_START + 86_400
+
+
+def test_steam_and_opendota_lists_are_merged_and_their_differences_recorded(tmp_path: Path) -> None:
+    client = FakeClient({
+        "/leagues/19224": {"name": "Test League"},
+        "/leagues/19224/matchIds": [1, 2],
+        "/matches/1": make_match(1),
+        "/matches/2": make_match(2),
+        "/matches/3": make_match(3),
+    })
+    payload = collect_league_data(league_id=19224, output_path=tmp_path / "league.json", client=client,  # type: ignore[arg-type]
+                                  steam_ids={2: SEASON, 3: SEASON, 4: SEASON - 86_400 * 30})
+    # Match 4 is from before the season and only Steam lists it: recorded, never asked for.
+    assert [match["match_id"] for match in payload["matches"]] == [1, 2, 3]
+    assert "/matches/4" not in client.requested
+    assert payload["metadata"]["match_id_sources"] == {"steam": 3, "opendota": 2, "only_steam": [3, 4], "only_opendota": [1]}
+
+
+def test_an_opendota_outage_keeps_the_stored_league_and_matches(tmp_path: Path) -> None:
+    output = tmp_path / "league.json"
+    write_snapshot(output, {"league_id": 19224, "league": {"name": "Stored", "tier": "excluded", "banner": ""},
+                            "matches": [normalise_match(make_match(1), 19224)]})
+    down = LeagueCollectionError("OpenDota server error 522 for /leagues/19224")
+    client = FakeClient({"/leagues/19224": down, "/leagues/19224/matchIds": down})
+
+    payload = collect_league_data(league_id=19224, output_path=output, refresh_recent=0, client=client)  # type: ignore[arg-type]
+
+    assert [match["match_id"] for match in payload["matches"]] == [1]
+    assert payload["league"]["name"] == "Stored"
+    assert payload["metadata"]["match_id_sources"] == {"steam": None, "opendota": None}
+
+
+def test_a_short_list_never_drops_a_stored_match(tmp_path: Path) -> None:
+    output = tmp_path / "league.json"
+    write_snapshot(output, {"league_id": 19224, "matches": [normalise_match(make_match(1), 19224)]})
+    client = FakeClient({"/leagues/19224": {}, "/leagues/19224/matchIds": [], "/matches/2": make_match(2)})
+
+    payload = collect_league_data(league_id=19224, output_path=output, refresh_recent=0, client=client,  # type: ignore[arg-type]
+                                  steam_ids={2: SEASON})
+    assert [match["match_id"] for match in payload["matches"]] == [1, 2]
+
+
+def test_with_no_list_and_nothing_stored_the_run_fails(tmp_path: Path) -> None:
+    down = LeagueCollectionError("OpenDota server error 522")
+    client = FakeClient({"/leagues/19224": down, "/leagues/19224/matchIds": down})
+    with pytest.raises(LeagueCollectionError):
+        collect_league_data(league_id=19224, output_path=tmp_path / "league.json", client=client)  # type: ignore[arg-type]
+
+
+def test_opendota_server_errors_wait_5_15_and_45_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers = iter([httpx.Response(522), httpx.Response(522), httpx.Response(502), httpx.Response(200, json={"ok": 1})])
+    pauses: list[float] = []
+    monkeypatch.setattr("collector.time.sleep", pauses.append)
+    client = OpenDotaLeagueClient(max_paid_calls=0)
+    client._client = httpx.Client(base_url="https://api.opendota.com/api",
+                                  transport=httpx.MockTransport(lambda request: next(answers)))
+    assert client.get_json("/leagues/19224") == {"ok": 1}
+    assert [int(pause) for pause in pauses] == [5, 15, 45]

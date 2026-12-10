@@ -4,7 +4,7 @@ from pathlib import Path
 
 import httpx
 
-from stratz import MARKS, PAIRS, compare_matches, compare_positions, minute_features, minute_snapshot, refresh_stratz
+from stratz import MARKS, PAIRS, post_graphql, compare_matches, compare_positions, minute_features, minute_snapshot, refresh_stratz
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
 SLOTS = [0, 1, 2, 3, 4, 128, 129, 130, 131, 132]
@@ -154,3 +154,11 @@ def test_ip_limit_waits_once_then_reports_the_message() -> None:
     with pytest.raises(StratzError, match="frees up in 3 minutes"):
         post_graphql(http, "{ ok }", sleep=slept.append)
     assert slept == [210.0]
+
+
+def test_a_server_error_is_tried_again_after_5_and_15_seconds() -> None:
+    answers = iter([httpx.Response(502), httpx.Response(522), httpx.Response(200, json={"data": {"ok": 1}})])
+    slept: list[float] = []
+    with httpx.Client(transport=httpx.MockTransport(lambda request: next(answers))) as http:
+        assert post_graphql(http, "{ ok }", sleep=slept.append) == {"ok": 1}
+    assert slept == [5, 15]

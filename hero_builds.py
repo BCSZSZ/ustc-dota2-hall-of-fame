@@ -131,9 +131,15 @@ def _opendota_timings(get_json: Any, data_dir: Path, constants: dict[str, Any], 
                      for key in player.get("built", {}) if (items.get(key) or {}).get("cost", 0) >= OPENDOTA_MIN_COST})
     timings: dict[str, dict[str, list[list[int]]]] = {}
     for key in wanted:
-        for row in get_json(f"/scenarios/itemTimings?item={key}") or []:
-            if row.get("hero_id") in heroes:
-                timings.setdefault(str(row["hero_id"]), {}).setdefault(key, []).append([int(row["time"]), int(row["games"]), int(row["wins"])])
+        rows = get_json(f"/scenarios/itemTimings?item={key}")
+        for row in rows if isinstance(rows, list) else []:
+            if not isinstance(row, dict) or row.get("hero_id") not in heroes:
+                continue
+            try:  # OpenDota writes games and wins as strings
+                timing = [int(row["time"]), int(row["games"]), int(row["wins"])]
+            except (KeyError, TypeError, ValueError):
+                continue
+            timings.setdefault(str(row["hero_id"]), {}).setdefault(key, []).append(timing)
     for hero in timings.values():
         for rows in hero.values():
             rows.sort()

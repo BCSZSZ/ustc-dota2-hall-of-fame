@@ -89,7 +89,7 @@ def steam_matches(http: httpx.Client, key: str, accounts: Iterable[int]) -> set[
             print(f"Steam: match history of {account} failed ({type(error).__name__})")
             return None
         found.update(row["match_id"] for row in rows
-                     if row.get("lobby_type") == LOBBY_TYPE and (row.get("start_time") or 0) >= EVENT_START.timestamp())
+                     if isinstance(row, dict) and row.get("match_id") and row.get("lobby_type") == LOBBY_TYPE and (row.get("start_time") or 0) >= EVENT_START.timestamp())
     return found
 
 

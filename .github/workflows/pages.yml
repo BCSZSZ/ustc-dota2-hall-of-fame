@@ -77,6 +77,8 @@ jobs:
           OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
           OPENDOTA_MAX_PAID_CALLS: "250"
           STRATZ_TOKEN: ${{ secrets.STRATZ_TOKEN }}
+          # Steam lists the league's matches first; OpenDota's list is merged in (collector.league_match_list).
+          STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
           # Uploads archived replays to the year's Release (contents: write).
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode || 'full' }}

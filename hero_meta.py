@@ -50,6 +50,8 @@ def _opendota_overall(get_json: Any) -> dict[str, list[int]]:
         raise ValueError("OpenDota returned no hero stats")
     overall = {}
     for row in rows:
+        if not isinstance(row, dict):
+            continue
         picks = sum(int(row.get(f"{bracket}_pick") or 0) for bracket in OPENDOTA_BRACKETS)
         wins = sum(int(row.get(f"{bracket}_win") or 0) for bracket in OPENDOTA_BRACKETS)
         if isinstance(row.get("id"), int) and picks > 0:

@@ -59,7 +59,7 @@ jobs:
                           (.metadata.incomplete_roster_match_ids // [])[],
                           (.metadata.unavailable_matches // [])[].match_id]' <<<"$league")
 
-          if [ -n "$STEAM_API_KEY" ] && steam=$(curl -fsS --retry 2 --max-time 20 2>/dev/null \
+          if [ -n "$STEAM_API_KEY" ] && steam=$(curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 2>/dev/null \
               "https://api.steampowered.com/IDOTA2Match_570/GetMatchHistory/v1/?key=$STEAM_API_KEY&league_id=19224&matches_requested=100") \
               && jq -e '.result.matches' <<<"$steam" >/dev/null; then
             latest=$(jq '[.matches[].start_time, (.excluded_matches // [])[].start_time] | max // 0' <<<"$league")
@@ -73,7 +73,7 @@ jobs:
             echo "Steam's league match history was unavailable; asking OpenDota."
           fi
 
-          if ! remote=$(curl -fsS --retry 2 --max-time 20 https://api.opendota.com/api/leagues/19224/matchIds); then
+          if ! remote=$(curl -fsS --retry 3 --retry-delay 10 --retry-all-errors --max-time 20 https://api.opendota.com/api/leagues/19224/matchIds); then
             echo "::warning::OpenDota match IDs were unavailable; will check again next time."
             exit 0
           fi

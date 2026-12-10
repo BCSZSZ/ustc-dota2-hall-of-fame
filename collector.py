@@ -20,12 +20,16 @@ from replays import REPLAY_DIR, archive_all, gh_uploader, plan_downloads, read_m
 from hero_builds import refresh_hero_builds
 from hero_meta import refresh_hero_meta
 from position_stats import refresh_position_stats
+from steam_api import SteamError, league_match_ids
 from stratz import StratzError, compare_matches, compare_positions, refresh_stratz, stratz_client, stratz_ranks
 
 API_BASE_URL = "https://api.opendota.com/api"
 STEAM_COMMUNITY_URL = "https://steamcommunity.com"
 STEAM_ACCOUNT_ID_OFFSET = 76_561_197_960_265_728
 DEFAULT_LEAGUE_ID = 19224
+# A server error or dropped connection is tried again after 5, 15 and 45 seconds: Cloudflare's 522 (OpenDota's
+# server not answering) lasted about 8 minutes on 2026-12-10, longer than the old 1/2/4 seconds could ride out.
+SERVER_ERROR_PAUSES = (5, 15, 45)
 DEFAULT_OUTPUT = Path("site/data/league.json")
 PLAYER_SLOTS = {*range(5), *range(128, 133)}
 JST = timezone(timedelta(hours=9))
@@ -134,7 +138,7 @@ class OpenDotaLeagueClient:
                     raise LeagueCollectionError(
                         f"OpenDota request failed for {path}: {error}"
                     ) from error
-                time.sleep(2**attempt + random.uniform(0.1, 0.8))
+                time.sleep(SERVER_ERROR_PAUSES[attempt] + random.uniform(0.1, 0.8))
                 continue
 
             message = self._error_message(response)
@@ -153,7 +157,7 @@ class OpenDotaLeagueClient:
                     raise LeagueCollectionError(
                         f"OpenDota server error {response.status_code} for {path}"
                     )
-                time.sleep(2**attempt + random.uniform(0.1, 0.8))
+                time.sleep(SERVER_ERROR_PAUSES[attempt] + random.uniform(0.1, 0.8))
                 continue
             if response.status_code >= 400:
                 raise LeagueCollectionError(
@@ -418,16 +422,23 @@ def collect_league_data(
     steam_client: httpx.Client | None = None,
     incremental: bool = False,
     raw_by_id: dict[int, dict[str, Any]] | None = None,
+    steam_ids: dict[int, int] | None = None,
 ) -> dict[str, Any]:
-    league = client.get_json(f"/leagues/{league_id}")
-    match_ids_raw = client.get_json(f"/leagues/{league_id}/matchIds")
-    if not isinstance(league, dict):
-        raise LeagueCollectionError("OpenDota returned an invalid league response")
-    if not isinstance(match_ids_raw, list):
-        raise LeagueCollectionError("OpenDota returned an invalid match-ID list")
-
-    # STRATZ does not index this ticket league (it lists no matches), so the list is OpenDota's alone.
-    match_ids = sorted({int(match_id) for match_id in match_ids_raw if int(match_id) > 0})
+    """steam_ids: the league's matches in Steam's match history with their start times, None when Steam was not
+    asked or failed."""
+    previous = _read(output_path)
+    if int(previous.get("league_id") or 0) != league_id:
+        previous = {}
+    league = _optional(client, f"/leagues/{league_id}", dict)
+    if league is None:
+        # Only the name, tier and banner come from here, and no page shows them.
+        league = previous.get("league") or {}
+    opendota_ids = _optional(client, f"/leagues/{league_id}/matchIds", list)
+    match_ids, sources = league_match_list(
+        steam=steam_ids,
+        opendota=None if opendota_ids is None else {int(match_id) for match_id in opendota_ids if int(match_id) > 0},
+        known=_known_match_ids(previous),
+    )
     existing, player_names, previous_rank_tiers, previous_leaderboard_ranks = _load_existing(output_path, league_id)
     refresh_ids = set(match_ids[-refresh_recent:]) if refresh_recent > 0 else set()
     unavailable: list[dict[str, Any]] = []
@@ -495,9 +506,10 @@ def collect_league_data(
         },
         "generated_at_utc": datetime.now(UTC).isoformat(),
         "time_zone": "Asia/Tokyo",
-        "source": "OpenDota public API",
+        "source": "OpenDota public API; match IDs also from Steam",
         "metadata": {
             "match_ids_returned": len(match_ids),
+            "match_id_sources": sources,
             "matches_available": len(ordered_matches),
             "season_start_utc": datetime.fromtimestamp(SEASON_START, UTC).isoformat(),
             "core_roster_seed_end_utc": datetime.fromtimestamp(CORE_ROSTER_SEED_END, UTC).isoformat(),
@@ -522,6 +534,54 @@ def collect_league_data(
         "matches": ordered_matches,
         "excluded_matches": excluded_matches,
     }
+
+
+def _optional(client: Any, path: str, kind: type) -> Any:
+    """An OpenDota answer of the given type, or None when the call fails or answers something else."""
+    try:
+        answer = client.get_json(path)
+    except LeagueCollectionError as error:
+        print(f"OpenDota: {path} failed ({error}); using the other sources")
+        return None
+    if not isinstance(answer, kind):
+        print(f"OpenDota: {path} returned no {kind.__name__}; using the other sources")
+        return None
+    return answer
+
+
+def _known_match_ids(previous: dict[str, Any]) -> set[int]:
+    """Every match ID the last snapshot knew of: counted, excluded, waiting for a roster or unavailable."""
+    metadata = previous.get("metadata") or {}
+    rows = [*previous.get("matches", []), *previous.get("excluded_matches", []),
+            *metadata.get("unavailable_matches", [])]
+    ids = {int(row.get("match_id") or 0) for row in rows if isinstance(row, dict)}
+    ids |= {int(match_id) for match_id in metadata.get("incomplete_roster_match_ids", []) if isinstance(match_id, int)}
+    return {match_id for match_id in ids if match_id > 0}
+
+
+def league_match_list(*, steam: dict[int, int] | None, opendota: set[int] | None,
+                      known: set[int]) -> tuple[list[int], dict[str, Any]]:
+    """The league's match IDs: Steam's (match ID -> start time) and OpenDota's lists merged, plus every match the
+    last snapshot knew, so a failed or short answer never drops a match. STRATZ does not index this ticket league (it
+    lists no matches). Where both answered, the matches only one of them lists are recorded. A game Steam alone lists
+    from before the season is left out: it would only be excluded, and OpenDota has none of the 19 there were on
+    2026-12-10, so asking for them would fail on every run."""
+    if steam is None and opendota is None and not known:
+        raise LeagueCollectionError("Neither Steam nor OpenDota listed the league's matches, and none are stored")
+    sources: dict[str, Any] = {
+        "steam": None if steam is None else len(steam),
+        "opendota": None if opendota is None else len(opendota),
+    }
+    if steam is not None and opendota is not None:
+        sources["only_steam"] = sorted(steam.keys() - opendota)
+        sources["only_opendota"] = sorted(opendota - steam.keys())
+        if sources["only_steam"] or sources["only_opendota"]:
+            print(f"League match IDs: {len(sources['only_steam'])} only on Steam, "
+                  f"{len(sources['only_opendota'])} only on OpenDota")
+    if steam is None and opendota is None:
+        print("League match IDs: Steam and OpenDota both failed; keeping the stored list")
+    in_season = {match_id for match_id, start in (steam or {}).items() if start >= SEASON_START}
+    return sorted(in_season | (opendota or set()) | known), sources
 
 
 def write_snapshot(path: Path, payload: dict[str, Any]) -> None:
@@ -565,6 +625,16 @@ def main(argv: list[str] | None = None) -> int:
         token = os.getenv("STRATZ_TOKEN")
         stratz_http = stack.enter_context(stratz_client(token)) if token else None
         raw_by_id: dict[int, dict[str, Any]] = {}
+        steam_ids = None
+        if steam_key := os.getenv("STEAM_API_KEY"):
+            with httpx.Client(timeout=20.0) as steam_api_http:
+                try:
+                    listed = league_match_ids(steam_api_http, steam_key, args.league_id)
+                except SteamError as error:
+                    print(f"Steam: league match list failed ({error}); using OpenDota's")
+                else:
+                    steam_ids = listed
+                    print(f"Steam: {len(listed)} league matches")
         payload = collect_league_data(
             league_id=args.league_id,
             output_path=args.output,
@@ -573,6 +643,7 @@ def main(argv: list[str] | None = None) -> int:
             steam_client=None if args.incremental else steam_client,
             incremental=args.incremental,
             raw_by_id=raw_by_id,
+            steam_ids=steam_ids,
         )
         data_dir = args.output.parent
         match_ids = [match["match_id"] for match in payload["matches"]]

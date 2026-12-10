@@ -42,7 +42,7 @@ jobs:
         run: python -m pip install -r requirements.txt
 
       - name: Run collector tests
-        run: python -m pytest -q tests/test_rpg_public.py tests/test_rpg_replay.py tests/test_rpg_stats.py
+        run: python -m pytest -q tests/test_rpg_public.py tests/test_steam_api.py tests/test_rpg_replay.py tests/test_rpg_stats.py
 
       - name: Restore tracked players
         uses: actions/cache/restore@v6
