@@ -6,7 +6,7 @@
     "tier": "excluded",
     "banner": ""
   },
-  "generated_at_utc": "2026-12-11T01:02:16.960126+00:00",
+  "generated_at_utc": "2026-12-11T01:09:27.796085+00:00",
   "time_zone": "Asia/Tokyo",
   "source": "OpenDota public API; match IDs also from Steam",
   "metadata": {
@@ -96,7 +96,7 @@
     "301344612": 64,
     "341531496": 80,
     "349137353": 52,
-    "349809744": 63,
+    "349809744": 64,
     "372120492": 55,
     "398827981": 63,
     "883819932": 80,
