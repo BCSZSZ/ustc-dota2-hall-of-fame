@@ -7,7 +7,7 @@
     <meta name="description" content="迷乱奇境英雄榜用到的全部数据口径、公式和规则。" />
     <title>说明 · 迷乱奇境英雄榜</title>
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./rpg.css?v=10" />
+    <link rel="stylesheet" href="./rpg.css?v=11" />
     <script>
       // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
       if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("../sw.js");
@@ -17,6 +17,7 @@
     <nav class="site-switch" aria-label="切换站点">
       <a href="../">科大光荣榜</a>
       <a href="./">迷乱奇境英雄榜</a>
+      <a href="./roshan.html">肉山宝宝</a>
       <a href="./methods.html" aria-current="page">说明</a>
     </nav>
     <header class="rpg-hero methods-hero">
@@ -44,6 +45,7 @@
           <li><a href="#run">对局详情页</a></li>
           <li><a href="#names">中文名与图标</a></li>
           <li><a href="#public">全服出装</a></li>
+          <li><a href="#roshan">肉山宝宝</a></li>
         </ol>
       </nav>
 
@@ -249,6 +251,16 @@
           <li>最夯分和英雄榜同一算法（第 3 节）。木偶王通关时四人平分正好是 200 分，所以统计默认取 200 分以上（队内平均以上），详情默认取高出三分之一的 270 分以上；两个下限都可以改。</li>
           <li>详情显示这个英雄最近 5 局达到详情下限的出装：装备、强化、邪异代价和纪念品。</li>
           <li>统计和第 9 节相同，只统计达到统计下限的出装；每项下面的「全部」是它在这个英雄窗口内全部出装里的出现率，比「全部」高得多的就是高分局更常选的。</li>
+        </ul>
+      </section>
+      <section class="panel methods-chapter" id="roshan">
+        <h2>15. 肉山宝宝</h2>
+        <ul>
+          <li>游戏里用每个英雄都在第 5 级难度<strong>木偶王</strong>通关一次，奖励肉山宝宝。这一页按同样的口径统计每名名单选手的进度：一局算这名选手用这个英雄通关，条件是 <code>won</code> 为真且 <code>ascension_level ≥ 4</code>（木偶王是 4，疯魔 1–5 是 5–9，更高难度的通关也算）。</li>
+          <li>英雄池 = 我们选手所有对局里出现过的英雄 ∪ 全服出装（第 14 节）木偶王通关局里出现过的英雄，去掉英雄 ID 0（录像里没有英雄的格子）。两边各自都是 31 个，而且是同一批，所以分母是 31；以后新增英雄时会自动出现在两边并计入。</li>
+          <li>每行一名选手，按已通关英雄数从多到少，同数按名字。英雄按通关它的选手数从多到少排列（同数按名字），每一行的顺序相同，可以按列对照。彩色是已通关，点开是这名选手用这个英雄的第一次达标通关；灰色是还没通关。全部通关的行标「肉山宝宝」。</li>
+          <li>和其他榜单一样只统计名单内的活跃选手（第 1 节），不活跃选手不列出。</li>
+          <li>现状（2026-12-14）：达标通关 144 局（木偶王 102 局），Hayabusa 和 Stellaris 31 / 31 已获得肉山宝宝，其后是 。。。 25、烏屋茶房 / 坂 / volatil 18；25 名选手里 18 人至少有一个英雄达标，7 人还没有。</li>
         </ul>
       </section>
     </main>

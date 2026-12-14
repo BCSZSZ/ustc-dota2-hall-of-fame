@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0c0f1d" />
+    <meta name="description" content="科大光荣榜选手在迷乱奇境木偶王难度全英雄通关（肉山宝宝）的进度。" />
+    <title>肉山宝宝 · 迷乱奇境英雄榜</title>
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./rpg.css?v=11" />
+    <link rel="modulepreload" href="./rpg-core.js?v=3" />
+    <link rel="preload" href="./data/stats.json" as="fetch" crossorigin />
+    <link rel="preload" href="./data/names.json" as="fetch" crossorigin />
+    <link rel="preload" href="./data/public/index.json" as="fetch" crossorigin />
+    <link rel="preload" href="../data/constants.json" as="fetch" crossorigin />
+    <script>
+      // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
+      if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("../sw.js");
+    </script>
+    <script src="./roshan.js?v=1" type="module"></script>
+  </head>
+  <body>
+    <nav class="site-switch" aria-label="切换站点">
+      <a href="../">科大光荣榜</a>
+      <a href="./">迷乱奇境英雄榜</a>
+      <a href="./roshan.html" aria-current="page">肉山宝宝</a>
+      <a href="./methods.html">说明</a>
+    </nav>
+    <header class="rpg-hero">
+      <p class="eyebrow">DARK CARNIVAL · 木偶王全英雄通关</p>
+      <h1>肉山宝宝</h1>
+      <ul class="hero-stats" id="heroStats"></ul>
+    </header>
+
+    <main class="page-shell">
+      <section class="panel" id="view" aria-live="polite"><p class="empty">正在清点木偶王的战利品……</p></section>
+    </main>
+
+    <footer class="credits">
+      数据：Steam 与 <a href="https://www.opendota.com" target="_blank" rel="noopener">OpenDota</a> 比赛列表 + 我们自己读取的 Valve 录像结算。
+      图片与文字 © Valve。
+      <span id="generated"></span>
+    </footer>
+  </body>
+</html>

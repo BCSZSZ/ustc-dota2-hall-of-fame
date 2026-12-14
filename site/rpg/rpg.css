@@ -1965,3 +1965,129 @@ h4 {
 .tip-box p {
   margin: 4px 0 0;
 }
+
+/* ---------- 肉山宝宝 ---------- */
+
+.pet-board {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pet-row {
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(10, 10, 24, 0.45);
+}
+
+.pet-row.complete {
+  border-color: var(--gold-500);
+  background: linear-gradient(90deg, rgba(240, 195, 90, 0.16), rgba(10, 10, 24, 0.45) 60%);
+  box-shadow: 0 0 16px rgba(240, 195, 90, 0.18);
+}
+
+.pet-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.pet-who strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pet-badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  color: var(--night-950);
+  background: linear-gradient(180deg, var(--gold-300), var(--gold-500));
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.pet-progress {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.pet-count b {
+  color: var(--gold-300);
+  font-size: 1.05rem;
+}
+
+.pet-bar {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.pet-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--teal-500), var(--gold-500));
+}
+
+.pet-heroes {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  gap: 2px;
+}
+
+.pet-hero {
+  display: block;
+  line-height: 0;
+  border-radius: 3px;
+}
+
+.pet-hero img {
+  width: 30px;
+  height: 17px;
+  border-radius: 3px;
+  object-fit: cover;
+  filter: grayscale(1) brightness(0.55);
+  opacity: 0.45;
+}
+
+.pet-hero.done img {
+  filter: none;
+  opacity: 1;
+  box-shadow: 0 0 0 1px rgba(240, 195, 90, 0.55);
+}
+
+.pet-hero.done:hover img,
+.pet-hero.done:focus-visible img {
+  box-shadow: 0 0 0 2px var(--gold-300);
+}
+
+@media (max-width: 900px) {
+  .pet-row {
+    grid-template-columns: 1fr;
+  }
+
+  .pet-heroes {
+    grid-column: 1;
+    grid-row: auto;
+  }
+}
