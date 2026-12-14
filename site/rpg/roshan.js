@@ -39,9 +39,6 @@ function render() {
     .sort((a, b) => b.done.size - a.done.size || playerName(a.account).localeCompare(playerName(b.account), "zh-CN"));
   const view = document.getElementById("view");
   view.replaceChildren(
-    el("div", { class: "panel-heading" },
-      el("div", {}, el("p", { class: "eyebrow" }, "ROSHAN PET"), el("h2", {}, "木偶王全英雄通关", methodLink("roshan"))),
-      el("p", { class: "caption" }, `在木偶王或更高难度用 ${pool.size} 个英雄各通关一次。彩色是已通关的英雄（点开是首次通关那局），灰色是还没通关的。`)),
     el("ol", { class: "pet-board" }, players.map(({ account, done }) => {
       const complete = done.size >= pool.size;
       return el("li", { class: `pet-row ${complete ? "complete" : ""}` },
@@ -57,12 +54,6 @@ function render() {
   );
 }
 
-const counts = [...clears.values()].map((done) => done.size);
-document.getElementById("heroStats").append(...[
-  [counts.filter((count) => count >= pool.size).length, "人已获得肉山宝宝"],
-  [counts.filter((count) => count > 0).length, "人有木偶王通关"],
-  [clears.size, "名光荣榜选手"],
-  [pool.size, "个可选英雄"],
-].map(([value, label]) => el("li", {}, el("strong", {}, String(value)), el("span", {}, label))));
+document.getElementById("title").append(methodLink("roshan"));
 document.getElementById("generated").textContent = `更新于 ${new Date(stats.generated_at_utc).toLocaleString("zh-CN")}`;
 render();

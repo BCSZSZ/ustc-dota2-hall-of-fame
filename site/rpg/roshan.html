@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#0c0f1d" />
     <meta name="description" content="科大光荣榜选手在迷乱奇境木偶王难度全英雄通关（肉山宝宝）的进度。" />
-    <title>肉山宝宝 · 迷乱奇境英雄榜</title>
+    <title>肉山宝宝进度一览 · 迷乱奇境英雄榜</title>
     <link rel="icon" href="../favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./rpg.css?v=11" />
     <link rel="modulepreload" href="./rpg-core.js?v=3" />
@@ -17,7 +17,7 @@
       // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
       if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("../sw.js");
     </script>
-    <script src="./roshan.js?v=1" type="module"></script>
+    <script src="./roshan.js?v=2" type="module"></script>
   </head>
   <body>
     <nav class="site-switch" aria-label="切换站点">
@@ -27,9 +27,8 @@
       <a href="./methods.html">说明</a>
     </nav>
     <header class="rpg-hero">
-      <p class="eyebrow">DARK CARNIVAL · 木偶王全英雄通关</p>
-      <h1>肉山宝宝</h1>
-      <ul class="hero-stats" id="heroStats"></ul>
+      <p class="eyebrow">DARK CARNIVAL</p>
+      <h1 id="title">肉山宝宝进度一览</h1>
     </header>
 
     <main class="page-shell">
