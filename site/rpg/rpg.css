@@ -265,8 +265,20 @@ button {
   background: none;
 }
 
-.tabs button:hover {
+.tabs button:hover,
+.tabs .tab-link:hover {
   color: var(--ink);
+}
+
+/* 说明 sits in the tab row but opens methods.html. */
+.tabs .tab-link {
+  margin-bottom: -2px;
+  padding: 10px 18px;
+  border-bottom: 3px solid transparent;
+  color: var(--muted);
+  font-size: 1.02rem;
+  font-weight: 800;
+  text-decoration: none;
 }
 
 .tabs button[aria-selected="true"] {
@@ -1993,7 +2005,9 @@ h4 {
   box-shadow: 0 0 16px rgba(240, 195, 90, 0.18);
 }
 
+/* Name and progress meet in the middle of the three hero rows. */
 .pet-who {
+  align-self: end;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -2018,6 +2032,7 @@ h4 {
 }
 
 .pet-progress {
+  align-self: start;
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: center;
@@ -2047,12 +2062,13 @@ h4 {
   background: linear-gradient(90deg, var(--teal-500), var(--gold-500));
 }
 
+/* 31 heroes in three rows, large enough to tell apart. */
 .pet-heroes {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(11, minmax(0, 1fr));
   grid-column: 2;
   grid-row: 1 / span 2;
-  gap: 2px;
+  gap: 4px;
 }
 
 .pet-hero {
@@ -2062,23 +2078,23 @@ h4 {
 }
 
 .pet-hero img {
-  width: 30px;
-  height: 17px;
-  border-radius: 3px;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 4px;
   object-fit: cover;
-  filter: grayscale(1) brightness(0.55);
-  opacity: 0.45;
+  filter: grayscale(1) brightness(0.7);
+  opacity: 0.5;
 }
 
 .pet-hero.done img {
   filter: none;
   opacity: 1;
-  box-shadow: 0 0 0 1px rgba(240, 195, 90, 0.55);
+  box-shadow: 0 0 0 2px rgba(240, 195, 90, 0.6);
 }
 
 .pet-hero.done:hover img,
 .pet-hero.done:focus-visible img {
-  box-shadow: 0 0 0 2px var(--gold-300);
+  box-shadow: 0 0 0 3px var(--gold-300);
 }
 
 @media (max-width: 900px) {
@@ -2087,6 +2103,7 @@ h4 {
   }
 
   .pet-heroes {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     grid-column: 1;
     grid-row: auto;
   }

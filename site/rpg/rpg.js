@@ -8,7 +8,7 @@ const { stats } = await loadData(() => render());
 const TOP = 20; // rows a rate list shows before 展开全部
 const runsById = new Map(stats.runs.map((run) => [run.m, run]));
 const levels = [...new Set(stats.runs.map((run) => run.lvl))].sort((a, b) => a - b);
-const TABS = ["records", "matches", "clears", "players", "heroes", "builds", "public", "rooms", "bonus"];
+const TABS = ["records", "matches", "clears", "players", "heroes", "builds", "public", "rooms", "bonus", "roshan"];
 const state = {
   tab: "records", level: null, wonOnly: false, buildHero: "", player: "", bonusGame: "", shown: 50,
   // 全服出装: the hero shown, the score above which builds are shown in full and counted (set from the difficulty
@@ -690,16 +690,66 @@ function renderMatches(view) {
   }
 }
 
+// ---------- 肉山宝宝 ----------
+
+// Each roster player's progress toward winning 木偶王 (ascension_level 4, the in-game 5th level) or harder with every
+// hero of the mode. The pool is every hero seen in the league runs or the server-wide 木偶王 clears.
+const PUPPET_KING = 4;
+
+function petHero(hero, run) {
+  const image = el("img", { src: heroSrc(hero), alt: heroName(hero), loading: "lazy" });
+  return run
+    ? el("a", { class: "pet-hero done", href: runHref(run.m), title: `${heroName(hero)} · 首次通关 ${dateTime(run.t)} · ${levelName(run.lvl)}` }, image)
+    : el("span", { class: "pet-hero", title: `${heroName(hero)} · 未通关` }, image);
+}
+
+function renderRoshan(view) {
+  view.append(heading("ROSHAN PET", "肉山宝宝进度一览", "roshan"));
+  const body = el("div", {}, el("p", { class: "empty" }, "正在清点木偶王的战利品……"));
+  view.append(body);
+  loadPublic("index.json").then((index) => {
+    const pool = new Set([...stats.runs.flatMap((run) => run.team.map(([, hero]) => hero)), ...Object.keys(index.heroes).map(Number)]
+      .filter((hero) => hero > 0));
+    // account -> hero -> the player's first qualifying clear with it.
+    const clears = new Map(Object.keys(stats.players).map((account) => [Number(account), new Map()]));
+    for (const run of stats.runs.filter((r) => r.won && r.lvl >= PUPPET_KING).sort((a, b) => a.t - b.t)) {
+      for (const [account, hero] of run.team) {
+        const done = clears.get(account);
+        if (done && hero > 0 && !done.has(hero)) done.set(hero, run);
+      }
+    }
+    // Heroes cleared by more players come first, so every row fills from the left and columns line up.
+    const clearedBy = (hero) => [...clears.values()].filter((done) => done.has(hero)).length;
+    const heroes = [...pool].sort((a, b) => clearedBy(b) - clearedBy(a) || heroName(a).localeCompare(heroName(b), "zh-CN"));
+    const players = [...clears].sort(([a, x], [b, y]) => y.size - x.size || playerName(a).localeCompare(playerName(b), "zh-CN"));
+    body.replaceChildren(el("ol", { class: "pet-board" }, players.map(([account, done]) => {
+      const complete = done.size >= pool.size;
+      return el("li", { class: `pet-row ${complete ? "complete" : ""}` },
+        el("div", { class: "pet-who" },
+          el("strong", {}, playerName(account)),
+          complete ? el("span", { class: "pet-badge" }, "肉山宝宝") : null),
+        el("div", { class: "pet-progress" },
+          el("span", { class: "pet-count" }, el("b", {}, String(done.size)), ` / ${pool.size}`),
+          el("span", { class: "pet-bar", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(pool.size), "aria-valuenow": String(done.size) },
+            el("i", { style: `width: ${(done.size / pool.size) * 100}%` }))),
+        el("div", { class: "pet-heroes" }, heroes.map((hero) => petHero(hero, done.get(hero)))));
+    })));
+  }).catch((error) => {
+    console.error(error);
+    body.replaceChildren(el("p", { class: "empty" }, "全服英雄池读取失败，请稍后刷新。"));
+  });
+}
+
 // ---------- page ----------
 
-const VIEWS = { bonus: renderBonus, records: renderRecords, matches: renderMatches, clears: renderClears, players: renderPlayers, heroes: renderHeroes, builds: renderBuilds, public: renderPublic, rooms: renderRooms };
+const VIEWS = { bonus: renderBonus, records: renderRecords, matches: renderMatches, clears: renderClears, players: renderPlayers, heroes: renderHeroes, builds: renderBuilds, public: renderPublic, rooms: renderRooms, roshan: renderRoshan };
 const view = document.getElementById("view");
 
 function render() {
   document.querySelectorAll("[role=tab]").forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.tab === state.tab)));
   document.querySelectorAll("#levelChips button").forEach((chip) => chip.classList.toggle("active", String(state.level) === chip.dataset.level));
-  // The difficulty and result filters are the roster's; 全服出装 has its own.
-  document.getElementById("rosterFilters").hidden = state.tab === "public";
+  // The difficulty and result filters are the roster's; 全服出装 has its own and 肉山宝宝 fixes them.
+  document.getElementById("rosterFilters").hidden = state.tab === "public" || state.tab === "roshan";
   view.replaceChildren();
   VIEWS[state.tab](view);
 }
