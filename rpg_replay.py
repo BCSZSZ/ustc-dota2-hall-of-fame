@@ -232,11 +232,21 @@ def extract_summary(path: Path) -> dict[str, Any] | None:
 
 
 def _table_entries(data: bytes, count: int, meta: tuple[bool, int, int, bool]) -> Iterator[tuple[int, bytes]]:
-    """(index, value) of each entry in a string table create or update, packed as the engine packs them."""
+    """(index, value) of each entry in a string table create or update that sends a value."""
+    for index, _, value in _table_entries_keyed(data, count, meta):
+        if value is not None:
+            yield index, value
+
+
+def _table_entries_keyed(data: bytes, count: int,
+                         meta: tuple[bool, int, int, bool]) -> Iterator[tuple[int, bytes | None, bytes | None]]:
+    """(index, key, value) of each entry in a string table create or update, packed as the engine packs them; key
+    and value are None when not sent."""
     fixed, fixed_bits, flags, varint_bits = meta
     bits, index, keys = _Bits(data), -1, []
     for _ in range(count):
         index = index + 1 if bits.read(1) else bits.varuint() + 1
+        key: bytes | None = None
         if bits.read(1):
             if bits.read(1):  # the key starts like one of the last 32
                 position, length = bits.read(5), bits.read(5)
@@ -244,16 +254,18 @@ def _table_entries(data: bytes, count: int, meta: tuple[bool, int, int, bool]) -
             else:
                 key = bits.string()
             keys = (keys + [key])[-32:]
-        if bits.read(1):
-            compressed = False
-            if fixed:
-                size = fixed_bits
-            else:
-                if flags & 1:
-                    compressed = bool(bits.read(1))
-                size = (bits.ubitvar() if varint_bits else bits.read(17)) * 8
-            value = bits.take(size // 8)
-            yield index, bytes(cramjam.snappy.decompress_raw(value)) if compressed else value
+        if not bits.read(1):
+            yield index, key, None
+            continue
+        compressed = False
+        if fixed:
+            size = fixed_bits
+        else:
+            if flags & 1:
+                compressed = bool(bits.read(1))
+            size = (bits.ubitvar() if varint_bits else bits.read(17)) * 8
+        value = bits.take(size // 8)
+        yield index, key, bytes(cramjam.snappy.decompress_raw(value)) if compressed else value
 
 
 def _steam_id(info: bytes) -> int | None:

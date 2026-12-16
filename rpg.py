@@ -35,6 +35,7 @@ from dotenv import load_dotenv
 from collector import LeagueCollectionError, OpenDotaLeagueClient, _known_account_ids
 from match_details import GIVE_UP_AFTER, _iso, _read, _write, schedule_retry
 from replays import REPO, Uploader, download, gh_uploader, plan_downloads, read_manifest, record_archives
+import rpg_entities
 from rpg_replay import REPLAY_ERRORS, extract_run
 
 TITLE = "迷乱奇境英雄榜"
@@ -253,15 +254,38 @@ def _download(http: httpx.Client, url: str, replay_dir: Path, match_id: int) -> 
 
 
 def record_summary(data_dir: Path, row: dict[str, Any], summary: dict[str, Any] | None,
-                   bonus: list[dict[str, Any]] | None = None) -> None:
+                   bonus: list[dict[str, Any]] | None = None, level: int | None = None) -> None:
     """Write runs/{id}.json (the replay summary and mini-games with each player's account and hero) and the
-    summary's key facts to the row. bonus None: the replay was read before mini-games were, so the file has none."""
+    summary's key facts to the row. bonus None: the replay was read before mini-games were, so the file has none.
+    Without a summary, level is the difficulty read from the replay's game rules (None if it could not be read):
+    the file always has it then, so the replay is not read again for it."""
     accounts = {str(player_id): {"account_id": account, "hero_id": hero} for player_id, (account, hero) in enumerate(row["players"])}
-    run = {"match_id": row["match_id"], "players": accounts, "summary": summary}
+    run: dict[str, Any] = {"match_id": row["match_id"], "players": accounts, "summary": summary}
+    if summary is None:
+        run["level"] = level
     _write(data_dir / "runs" / f"{row['match_id']}.json", run if bonus is None else {**run, "bonus": bonus})
     row["summary"] = summary is not None
     if summary is not None:
         row.update({key: summary.get(key) for key in SUMMARY_FIELDS[1:]})
+    elif level is not None:
+        row["ascension_level"] = level
+
+
+def _unread(run: dict[str, Any]) -> bool:
+    """Whether the replay still has something to give: mini-games, or the difficulty of a run without a summary."""
+    return "bonus" not in run or (run.get("summary") is None and "level" not in run)
+
+
+def read_replay(path: Path) -> dict[str, Any]:
+    """extract_run, plus the difficulty from the game rules when Valve wrote no summary (2 of 970 runs, 2026-12)."""
+    run = extract_run(path)
+    if run["summary"] is None:
+        try:
+            run["level"] = rpg_entities.ascension_level(path)
+        except REPLAY_ERRORS as error:
+            print(f"Replay {path.name}: no summary, and its difficulty could not be read ({error})")
+            run["level"] = None
+    return run
 
 
 def release_url(entry: dict[str, Any], repo: str = REPO) -> str:
@@ -284,14 +308,15 @@ def harvest(*, data_dir: Path, replay_dir: Path, client: Any, http: httpx.Client
         if path.exists():
             stored[row["match_id"]] = run = _read(path)
             if "summary" not in row:
-                record_summary(data_dir, row, run.get("summary"), run.get("bonus"))
+                record_summary(data_dir, row, run.get("summary"), run.get("bonus"), run.get("level"))
     archived = read_manifest(data_dir)
     state = _read(data_dir / "pending.json")
     recent = (now - KEEP_REPLAYS).timestamp()
     todo = [row for row in rows if row.get("replay_url") and (
-        "bonus" not in stored.get(row["match_id"], {}) or (upload is not None and row["start_time"] >= recent))]
-    # Read again from its Release: a summary stored before mini-games were read.
-    again = [row for row in todo if str(row["match_id"]) in archived and "bonus" not in stored.get(row["match_id"], {})]
+        _unread(stored.get(row["match_id"], {})) or (upload is not None and row["start_time"] >= recent))]
+    # Read again from its Release: a summary stored before mini-games were read, or a run without one whose
+    # difficulty was not read yet.
+    again = [row for row in todo if str(row["match_id"]) in archived and _unread(stored.get(row["match_id"], {}))]
     jobs = plan_downloads(
         matches=[row for row in todo if row not in again], archived=archived if upload is not None else {},
         raw_by_id={row["match_id"]: {"replay_url": row.get("replay_url")} for row in todo},
@@ -313,8 +338,8 @@ def harvest(*, data_dir: Path, replay_dir: Path, client: Any, http: httpx.Client
         path = None
         try:
             path = _download(http, url, replay_dir, match_id)
-            run = extract_run(path)
-            record_summary(data_dir, row, run["summary"], run["bonus"])
+            run = read_replay(path)
+            record_summary(data_dir, row, run["summary"], run["bonus"], run.get("level"))
             summaries += 1
             if upload is not None and row["start_time"] >= recent and str(match_id) not in archived:
                 upload(tag, path)

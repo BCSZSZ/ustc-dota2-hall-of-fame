@@ -294,3 +294,31 @@ def test_steam_history_keeps_this_events_games_and_gives_none_when_steam_fails()
     with httpx.Client(transport=httpx.MockTransport(answer)) as http:
         assert steam_matches(http, "key", [1]) == {5}
         assert steam_matches(http, "key", [1, 2]) is None
+
+
+def test_a_run_without_a_summary_gets_its_difficulty_from_the_replay_once(tmp_path: Path) -> None:
+    from test_rpg_entities import entity_demo
+
+    client = Responses({
+        LIST.format(1): [{"match_id": 5, "start_time": START}, {"match_id": 6, "start_time": START}],
+        "/matches/5": event_match(5, url=True), "/matches/6": event_match(6, url=True),
+    })
+    run(tmp_path, client, accounts=[1])
+    (tmp_path / "runs").mkdir()
+    # 6 was read before difficulties were: no summary and no level, so its archived replay is read again.
+    (tmp_path / "runs" / "6.json").write_text(json.dumps({"match_id": 6, "players": {}, "summary": None, "bonus": []}))
+    (tmp_path / "replays.json").write_text(json.dumps(
+        {"replays": {"6": {"tag": "replays-rpg-2026-w49", "asset": "6.dem.bz2", "bytes": 1}}}))
+    body = entity_demo(tmp_path / "source.dem.bz2", difficulty=5).read_bytes()
+    http = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body)))
+    result = harvest(data_dir=tmp_path, replay_dir=tmp_path / "replays", client=client, http=http, now=NOW, upload=None)
+
+    assert result["summaries"] == 2
+    for match_id in (5, 6):
+        stored = read(tmp_path / "runs" / f"{match_id}.json")
+        assert (stored["summary"], stored["level"]) == (None, 4)
+    rows = {row["match_id"]: row for row in read(tmp_path / "matches.json")["matches"]}
+    assert (rows[5]["summary"], rows[5]["ascension_level"]) == (False, 4)
+    # Once the level is stored (even None, when unreadable), the replay is not read again.
+    assert harvest(data_dir=tmp_path, replay_dir=tmp_path / "replays", client=client, http=http, now=NOW,
+                   upload=None)["summaries"] == 0

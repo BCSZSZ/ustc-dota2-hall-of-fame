@@ -134,3 +134,13 @@ def test_public_builds_get_names_and_icons_too(tmp_path) -> None:
     keys = public_keys(tmp_path, used_keys([]))
     assert keys["item"] == {"item_a"} and keys["souvenir"] == {"item_dark_carnival_relic_z"}
     assert keys["affix"] == {"affix_x", "cost_y"} and keys["accolade"] == {"most_healing"}
+
+
+def test_a_run_without_a_summary_is_kept_apart_with_its_level_result_and_team() -> None:
+    players = {"0": {"account_id": 1, "hero_id": 50}, "1": {"account_id": 99, "hero_id": 3}}
+    runs = [{"match_id": 9, "start_time": 300, "players": players, "summary": None, "level": 4, "won": True},
+            {"match_id": 7, "start_time": 100, "players": players, "summary": summary()}]
+    stats = build_stats(runs=runs, roster={1}, names={}, now=NOW)
+    assert [run["m"] for run in stats["runs"]] == [7]
+    assert {row["m"] for row in stats["rows"]} == {7}
+    assert stats["bare"] == [{"m": 9, "t": 300, "lvl": 4, "won": True, "team": [[1, 50], [None, 3]]}]

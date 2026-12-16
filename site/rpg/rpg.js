@@ -698,9 +698,12 @@ const PUPPET_KING = 4;
 
 function petHero(hero, run) {
   const image = el("img", { src: heroSrc(hero), alt: heroName(hero), loading: "lazy" });
-  return run
-    ? el("a", { class: "pet-hero done", href: runHref(run.m), title: `${heroName(hero)} · 首次通关 ${dateTime(run.t)} · ${levelName(run.lvl)}` }, image)
-    : el("span", { class: "pet-hero", title: `${heroName(hero)} · 未通关` }, image);
+  if (!run) return el("span", { class: "pet-hero", title: `${heroName(hero)} · 未通关` }, image);
+  const title = `${heroName(hero)} · 首次通关 ${dateTime(run.t)} · ${levelName(run.lvl)}`;
+  // A run without Valve's end-of-game summary has no page: only its difficulty, result and team are known.
+  return run.bare
+    ? el("span", { class: "pet-hero done", title: `${title} · 录像缺结算，难度读自录像` }, image)
+    : el("a", { class: "pet-hero done", href: runHref(run.m), title }, image);
 }
 
 function renderRoshan(view) {
@@ -708,11 +711,13 @@ function renderRoshan(view) {
   const body = el("div", {}, el("p", { class: "empty" }, "正在清点木偶王的战利品……"));
   view.append(body);
   loadPublic("index.json").then((index) => {
-    const pool = new Set([...stats.runs.flatMap((run) => run.team.map(([, hero]) => hero)), ...Object.keys(index.heroes).map(Number)]
+    const pool = new Set([...stats.runs, ...(stats.bare || [])].flatMap((run) => run.team.map(([, hero]) => hero))
+      .concat(Object.keys(index.heroes).map(Number))
       .filter((hero) => hero > 0));
     // account -> hero -> the player's first qualifying clear with it.
     const clears = new Map(Object.keys(stats.players).map((account) => [Number(account), new Map()]));
-    for (const run of stats.runs.filter((r) => r.won && r.lvl >= PUPPET_KING).sort((a, b) => a.t - b.t)) {
+    const bare = (stats.bare || []).map((run) => ({ ...run, bare: true }));
+    for (const run of [...stats.runs, ...bare].filter((r) => r.won && r.lvl >= PUPPET_KING).sort((a, b) => a.t - b.t)) {
       for (const [account, hero] of run.team) {
         const done = clears.get(account);
         if (done && hero > 0 && !done.has(hero)) done.set(hero, run);

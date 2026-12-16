@@ -158,6 +158,9 @@ def used_keys(runs: list[dict[str, Any]]) -> dict[str, set[str]]:
                                  ("item", "souvenir", "affix", "ability", "boss", "room", "accolade", "level")}
     for run in runs:
         summary = run["summary"]
+        if summary is None:
+            keys["level"].add(str(run["level"]))
+            continue
         keys["level"].add(str(summary.get("ascension_level")))
         keys["room"].update(room["encounter_name"] for room in summary.get("round_list") or [])
         keys["accolade"].update(entry["accolade"] for entry in summary.get("accolade_list") or [])
@@ -364,7 +367,7 @@ def run_heroes(run: dict[str, Any], heroes_by_unit: dict[str, int]) -> dict[str,
     for player_id, player in run["players"].items():
         hero = player.get("hero_id")
         if not hero:
-            summary = run["summary"].get("player_list", {}).get(player_id) or {}
+            summary = (run["summary"] or {}).get("player_list", {}).get(player_id) or {}
             units = {entry.get("unit") for entry in summary.get("damage_list") or [] if entry.get("is_hero")}
             found = {heroes_by_unit[unit] for unit in units if unit in heroes_by_unit}
             hero = found.pop() if len(found) == 1 else hero
@@ -374,13 +377,20 @@ def run_heroes(run: dict[str, Any], heroes_by_unit: dict[str, int]) -> dict[str,
 
 def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str, str], now: datetime,
                 heroes_by_unit: dict[str, int] | None = None) -> dict[str, Any]:
-    run_rows, rows = [], []
+    run_rows, rows, bare = [], [], []
     for run in sorted(runs, key=lambda item: -item["start_time"]):
         summary = run["summary"]
         team = run["players"]
         heroes = run_heroes(run, heroes_by_unit or {})
         members = [player_id for player_id, player in team.items() if player.get("account_id") in roster]
         if not members:
+            continue
+        if summary is None:
+            # No summary: only the difficulty (from the replay's game rules), the result (the match record) and the
+            # team. Kept apart so records and tables never see a run without its numbers; 肉山宝宝 counts it.
+            bare.append({"m": run["match_id"], "t": run["start_time"], "lvl": run["level"], "won": bool(run.get("won")),
+                         "team": [[player.get("account_id") if player.get("account_id") in roster else None, heroes[player_id]]
+                                  for player_id, player in sorted(team.items(), key=lambda pair: int(pair[0]))]})
             continue
         rooms = summary.get("round_list") or []
         run_rows.append({
@@ -421,16 +431,20 @@ def build_stats(*, runs: list[dict[str, Any]], roster: set[int], names: dict[str
     return {"schema_version": 2, "generated_at_utc": _iso(now),
             "score": {"weights": WEIGHTS, "level_step": LEVEL_STEP, "full_rounds": FULL_ROUNDS},
             "players": {str(account): names.get(str(account), str(account)) for account in sorted(roster)},
-            "runs": run_rows, "rows": rows}
+            "runs": run_rows, "rows": rows, "bare": bare}
 
 
 def load_runs(data_dir: Path) -> list[dict[str, Any]]:
-    starts = {row["match_id"]: row["start_time"] for row in _read(data_dir / "matches.json").get("matches", [])}
+    """Runs with a summary, and runs without one whose difficulty was read from the replay (their result is the
+    match record's: Steam's winner, else OpenDota's)."""
+    matches = {row["match_id"]: row for row in _read(data_dir / "matches.json").get("matches", [])}
     runs = []
     for path in sorted((data_dir / "runs").glob("*.json")):
         run = _read(path)
-        if run.get("summary") and run.get("match_id") in starts:
-            runs.append({**run, "start_time": starts[run["match_id"]]})
+        row = matches.get(run.get("match_id"))
+        if row is None or not (run.get("summary") or run.get("level") is not None):
+            continue
+        runs.append({**run, "start_time": row["start_time"], "won": row.get("won")})
     return runs
 
 
