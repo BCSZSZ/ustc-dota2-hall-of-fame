@@ -61,6 +61,14 @@ class LeagueCollectionError(RuntimeError):
     """Raised when a league snapshot cannot be collected safely."""
 
 
+class PaidLimitError(LeagueCollectionError):
+    """Raised instead of a paid call past the client's max_paid_calls."""
+
+
+# OpenDota bills a parse request as 10 calls (checked 2026-12-10).
+PARSE_COST = 10
+
+
 class OpenDotaLeagueClient:
     def __init__(
         self,
@@ -70,10 +78,14 @@ class OpenDotaLeagueClient:
         timeout_seconds: float = 30.0,
         transport: httpx.BaseTransport | None = None,
         paid_only: bool = False,
+        paid_parse: bool = False,
     ) -> None:
         self._api_key = api_key or None
         # Use the key from the first call (its 3000 calls a minute), not only once the free quota is gone.
         self._paid_only = paid_only
+        # Parse requests with the key, everything else anonymous: since 2026-12-16 OpenDota answers an anonymous
+        # parse request for an event match with 400 "api key required to parse event matches".
+        self._paid_parse = paid_parse and self._api_key is not None
         self._max_paid_calls = max_paid_calls
         self._paid_calls = 0
         self._free_exhausted = False
@@ -115,7 +127,8 @@ class OpenDotaLeagueClient:
         remaining = 61.0 - (time.time() % 60.0)
         time.sleep(max(2.0, remaining) + random.uniform(0.2, 1.2))
 
-    def _request(self, path: str, *, paid: bool, method: str = "GET") -> Any:
+    def _request(self, path: str, *, paid: bool, method: str = "GET", cost: int = 1) -> Any:
+        """cost: the billed calls one paid request counts for against max_paid_calls."""
         headers: dict[str, str] = {}
         if paid:
             if not self._api_key:
@@ -126,11 +139,11 @@ class OpenDotaLeagueClient:
 
         for attempt in range(4):
             if paid:
-                if self._paid_calls >= self._max_paid_calls:
-                    raise LeagueCollectionError(
+                if self._paid_calls + cost > self._max_paid_calls:
+                    raise PaidLimitError(
                         f"OpenDota paid-call safety limit reached ({self._max_paid_calls})"
                     )
-                self._paid_calls += 1
+                self._paid_calls += cost
             try:
                 response = self._client.request(method, path, headers=headers)
             except httpx.RequestError as error:
@@ -151,7 +164,7 @@ class OpenDotaLeagueClient:
                 if paid:
                     raise LeagueCollectionError("OpenDota API-key daily limit was exhausted")
                 self._free_exhausted = True
-                return self._request(path, paid=True, method=method)
+                return self._request(path, paid=True, method=method, cost=cost)
             if response.status_code >= 500:
                 if attempt == 3:
                     raise LeagueCollectionError(
@@ -175,7 +188,8 @@ class OpenDotaLeagueClient:
 
     def request_parse(self, match_id: int) -> Any:
         """Ask OpenDota to parse a match replay that has no parsed data yet."""
-        return self._request(f"/request/{match_id}", paid=self._paid_only or self._free_exhausted, method="POST")
+        return self._request(f"/request/{match_id}", paid=self._paid_only or self._free_exhausted or self._paid_parse,
+                             method="POST", cost=PARSE_COST)
 
 
 def normalise_match(raw: dict[str, Any], league_id: int) -> dict[str, Any]:

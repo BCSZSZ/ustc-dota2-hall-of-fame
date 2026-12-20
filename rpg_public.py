@@ -6,8 +6,10 @@ Sources, cheapest first (checked 2026-12-10):
   matches per call, about half of them this mode, with heroes, the result (custom_game.winner), leavers and account
   IDs; GetMatchHistory gives a player's recent games. Neither has the difficulty, the replay summary's numbers or the
   replay salt, and GetMatchDetails answers 500.
-- OpenDota gives the replay URL after a parse request: 11 calls per run (the request costs 10) of an anonymous quota
-  of about 3000 a day and 60 a minute per IP address, so only chosen runs are requested, one every PARSE_GAP seconds.
+- OpenDota gives the replay URL after a parse request: 11 calls per run (the request costs 10), so only chosen runs
+  are requested, one every PARSE_GAP seconds. Since 2026-12-16 OpenDota refuses anonymous parse requests for event
+  matches ("api key required to parse event matches"), so the request uses the paid key, capped at the budget's
+  worth; the match lookups stay anonymous (about 3000 a day and 60 a minute per IP address).
 - STRATZ is not used: whether it has the replay salt of new public runs is not checked yet (no token at hand).
 The replay itself comes from Valve and is read by rpg_replay.py; only the summary's build fields are kept.
 
@@ -41,7 +43,7 @@ from typing import Any, Callable, Iterable
 import httpx
 from dotenv import load_dotenv
 
-from collector import LeagueCollectionError, OpenDotaLeagueClient
+from collector import LeagueCollectionError, OpenDotaLeagueClient, PaidLimitError
 from match_details import _iso, _read, _write
 from rpg import GAME_MODE, LOBBY_TYPE, _download
 from rpg_replay import REPLAY_ERRORS, extract_run
@@ -280,7 +282,8 @@ def request_urls(client: Any, picked: list[dict[str, Any]], *, error_type: type[
             asked.append(entry["match_id"])
         except error_type as error:
             print(f"OpenDota: parse request for {entry['match_id']} failed ({error})")
-            if getattr(client, "free_exhausted", False) or getattr(client, "capped", False):
+            if (isinstance(error, PaidLimitError) or getattr(client, "free_exhausted", False)
+                    or getattr(client, "capped", False)):
                 break
     if asked:
         sleep(URL_WAIT)
@@ -506,10 +509,15 @@ def main(argv: list[str] | None = None) -> int:
                                 minutes=args.minutes, budget=args.budget or 30, target=args.target, make_client=lambda: client, http=http,
                                 random_calls=args.random_calls or 10, **common)
             return BACKFILL_DONE if done else 0
-        # Anonymous calls only: no paid fallback for the regular runs.
-        with OpenDotaLeagueClient(max_paid_calls=0) as client:
+        # Parse requests use the key (OpenDota refuses anonymous ones for event matches since 2026-12-16), at most
+        # the budget's worth; everything else stays anonymous, with no paid fallback.
+        budget = args.budget or 8
+        if not os.getenv("OPENDOTA_API_KEY"):
+            print("全服出装: OPENDOTA_API_KEY is missing; OpenDota will refuse the parse requests")
+        with OpenDotaLeagueClient(api_key=os.getenv("OPENDOTA_API_KEY"), max_paid_calls=budget * PARSE_COST,
+                                  paid_parse=True) as client:
             result = collect(state_path=args.state, http=http, client=client, now=datetime.now(UTC),
-                             budget=args.budget or 8, random_calls=args.random_calls or 5, **common)
+                             budget=budget, random_calls=args.random_calls or 5, **common)
     print(report(result))
     return 0
 

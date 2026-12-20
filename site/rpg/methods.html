@@ -52,7 +52,7 @@
         <p>英雄榜和联赛数据分开存放在 <code>site/rpg/data</code>。GitHub Actions 每 5 分钟运行一次 <code>rpg.py</code>，页面在浏览器里读 <code>stats.json</code> 现算所有榜单。</p>
         <ol class="flow">
           <li>用 Steam 的比赛历史（<code>GetMatchHistory</code>）找名单选手的新对局；每 24 小时再用 OpenDota 的选手比赛列表核对一遍（Steam 失败时每小时） <span class="flow-out">matches.json</span></li>
-          <li>只对新对局请求 OpenDota：取比赛信息，并请求解析以拿到 Valve 录像地址</li>
+          <li>只对新对局请求 OpenDota：取比赛信息，并请求解析以拿到 Valve 录像地址。2026-12-16 起 OpenDota 不再受理不带 key 的活动对局解析请求，那之后四天的对局一度没有读入；现在解析请求用付费 key 发送。</li>
           <li>下载录像，读出结算和小游戏拾取 <span class="flow-out">runs/{id}.json</span>；录像按周归档到 GitHub Release，保留 7 天</li>
           <li><code>rpg_stats.py</code> 计算最夯分，整理成每局一行、每名名单选手每局一行，并取中文名和图标 <span class="flow-out">stats.json</span> <span class="flow-out">names.json</span></li>
           <li>浏览器里：纪录、榜单、出现率和筛选都在页面上实时计算</li>

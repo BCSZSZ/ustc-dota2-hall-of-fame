@@ -51,6 +51,7 @@ jobs:
       - name: Collect 迷乱奇境 matches and replay summaries
         env:
           OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
+          # Billed calls per run: parse requests use the key (10 each, so 25 a run; the rest waits for the next run).
           OPENDOTA_MAX_PAID_CALLS: "250"
           # Optional: without it new games are found only by checking every OpenDota player list hourly.
           STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}

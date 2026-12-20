@@ -8,6 +8,7 @@ from collector import (
     SEASON_START,
     LeagueCollectionError,
     OpenDotaLeagueClient,
+    PaidLimitError,
     _apply_stratz_ranks,
     _refresh_opendota_rank_tiers,
     collect_league_data,
@@ -452,3 +453,36 @@ def test_opendota_server_errors_wait_5_15_and_45_seconds(monkeypatch: pytest.Mon
                                   transport=httpx.MockTransport(lambda request: next(answers)))
     assert client.get_json("/leagues/19224") == {"ok": 1}
     assert [int(pause) for pause in pauses] == [5, 15, 45]
+
+
+def test_opendota_client_sends_only_parse_requests_with_the_key_and_bills_them_as_ten_calls() -> None:
+    requests: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"job": {"jobId": 1}} if request.method == "POST" else {"match_id": 5})
+
+    with OpenDotaLeagueClient(api_key="test-key", max_paid_calls=25, paid_parse=True,
+                              transport=httpx.MockTransport(answer)) as client:
+        client.get_json("/matches/5")
+        client.request_parse(5)
+        client.request_parse(6)
+        assert client.paid_calls == 20
+        with pytest.raises(PaidLimitError, match="paid-call safety limit reached"):
+            client.request_parse(7)
+
+    assert [(request.method, request.headers.get("Authorization")) for request in requests] == [
+        ("GET", None), ("POST", "Bearer test-key"), ("POST", "Bearer test-key"),
+    ]
+
+
+def test_opendota_client_without_a_key_sends_parse_requests_anonymously() -> None:
+    requests: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"job": {"jobId": 1}})
+
+    with OpenDotaLeagueClient(max_paid_calls=0, paid_parse=True, transport=httpx.MockTransport(answer)) as client:
+        client.request_parse(5)
+    assert requests[0].headers.get("Authorization") is None

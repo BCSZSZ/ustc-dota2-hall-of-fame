@@ -54,6 +54,9 @@ jobs:
       - name: Collect public top-difficulty builds
         env:
           STEAM_API_KEY: ${{ secrets.STEAM_API_KEY }}
+          # Parse requests only (10 billed calls each, the budget's worth per run): OpenDota refuses anonymous
+          # parse requests for event matches since 2026-12-16.
+          OPENDOTA_API_KEY: ${{ secrets.OPENDOTA_API_KEY }}
         run: python rpg_public.py --budget "${{ inputs.budget || '8' }}"
 
       - name: Save tracked players

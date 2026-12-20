@@ -32,7 +32,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 from dotenv import load_dotenv
 
-from collector import LeagueCollectionError, OpenDotaLeagueClient, _known_account_ids
+from collector import LeagueCollectionError, OpenDotaLeagueClient, PaidLimitError, _known_account_ids
 from match_details import GIVE_UP_AFTER, _iso, _read, _write, schedule_retry
 from replays import REPO, Uploader, download, gh_uploader, plan_downloads, read_manifest, record_archives
 import rpg_entities
@@ -171,6 +171,7 @@ def collect(*, data_dir: Path, steam_state: Path, accounts: Iterable[int], steam
     due = {int(key) for key, entry in queue.items() if datetime.fromisoformat(entry["next_check_utc"]) <= now}
     fetched = 0
     waiting: list[int] = []
+    capped = False
 
     def store(match_id: int, raw: dict[str, Any] | None) -> bool:
         """Save a fetched match; True when it needs nothing more from OpenDota."""
@@ -187,11 +188,20 @@ def collect(*, data_dir: Path, steam_state: Path, accounts: Iterable[int], steam
 
     # A queued match waits for its next check even while Steam keeps listing it.
     for match_id in sorted((listed - index.keys() - {int(key) for key in queue}) | due):
+        if capped:
+            # Past the paid-call cap: due again on the next run, without counting a failed check.
+            queue.setdefault(str(match_id), {"first_seen_utc": _iso(now), "attempts": 0, "next_check_utc": _iso(now)})
+            continue
         if store(match_id, _fetch(client, match_id, error_type)):
             queue.pop(str(match_id), None)
             continue
         try:
             client.request_parse(match_id)
+        except PaidLimitError as error:
+            print(f"OpenDota: no more parse requests this run ({error})")
+            capped = True
+            queue.setdefault(str(match_id), {"first_seen_utc": _iso(now), "attempts": 0, "next_check_utc": _iso(now)})
+            continue
         except error_type as error:
             print(f"OpenDota: parse request for {match_id} failed ({error})")
         waiting.append(match_id)
@@ -417,7 +427,9 @@ def main(argv: list[str] | None = None) -> int:
     accounts = roster(args.league)
     steam_key = os.getenv("STEAM_API_KEY")
     with (
-        OpenDotaLeagueClient(api_key=os.getenv("OPENDOTA_API_KEY"), max_paid_calls=args.max_paid_calls) as client,
+        # Parse requests use the key (10 billed calls each, counted against --max-paid-calls); the rest is anonymous.
+        OpenDotaLeagueClient(api_key=os.getenv("OPENDOTA_API_KEY"), max_paid_calls=args.max_paid_calls,
+                             paid_parse=True) as client,
         # A stalled replay download gives up after 30 s without data and tries the next source.
         httpx.Client(timeout=httpx.Timeout(30.0, connect=15.0), follow_redirects=True) as http,
     ):

@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from collector import PaidLimitError
 from rpg import collect, expire, harvest, players_to_check, release_tag, replay_sources, steam_matches
 from test_match_details import FakeClient
 from test_replays import FakeUploads
@@ -68,6 +69,41 @@ def test_new_match_gets_its_replay_url_in_the_same_run_after_a_parse_request(tmp
     # Only roster members are listed under players; account 3 played but is not on the roster.
     assert index["players"] == {"1": [5, 6], "2": [5, 6]}
     assert read(tmp_path / "matches" / "5.json")["won"] is False
+
+
+class Capped(Responses):
+    """Refuses parse requests past `left`, as the client does at its paid-call cap."""
+
+    def __init__(self, responses: dict[str, Any], left: int) -> None:
+        super().__init__(responses)
+        self.left = left
+
+    def request_parse(self, match_id: int) -> Any:
+        if self.left == 0:
+            raise PaidLimitError("OpenDota paid-call safety limit reached (20)")
+        self.left -= 1
+        return super().request_parse(match_id)
+
+
+def test_matches_past_the_paid_call_cap_wait_for_the_next_run_without_a_failed_check(tmp_path: Path) -> None:
+    (tmp_path / "pending.json").write_text(json.dumps({"matches": {
+        "7": {"first_seen_utc": "2026-12-07T00:00:00+00:00", "attempts": 15, "next_check_utc": "2026-12-08T05:00:00+00:00"},
+    }}), encoding="utf-8")
+    client = Capped({**{f"/matches/{match_id}": event_match(match_id, url=False) for match_id in (5, 6, 7, 8)}}, left=1)
+    run(tmp_path, client, accounts=[1], steam={5, 6, 8})
+
+    # 5 is asked for and waits as usual; 6 hits the cap; 7 and 8 are not even fetched.
+    assert [path for path in client.requested if not path.startswith("/players/")] == [
+        "/matches/5", "POST /request/5", "/matches/6", "/matches/5"]
+    queue = read(tmp_path / "pending.json")["matches"]
+    assert queue["5"]["attempts"] == 1
+    assert queue["6"] == queue["8"] == {"first_seen_utc": "2026-12-08T06:00:00+00:00", "attempts": 0,
+                                         "next_check_utc": "2026-12-08T06:00:00+00:00"}
+    assert queue["7"]["attempts"] == 15 and queue["7"]["next_check_utc"] == "2026-12-08T05:00:00+00:00"
+
+    client.left = 5
+    run(tmp_path, client, NOW + timedelta(minutes=5), accounts=[1], steam={5, 6, 8})
+    assert {"POST /request/6", "POST /request/7", "POST /request/8"} <= set(client.requested)
 
 
 def test_match_still_without_a_url_waits_and_is_checked_again_when_due(tmp_path: Path) -> None:
