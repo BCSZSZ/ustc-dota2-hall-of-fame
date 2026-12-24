@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { awardTitles, buildReport, GUEST_TITLES, sessionOf, YEAR_TITLES } from "../site/report-model.js";
+import { awardTitles, buildReport, GUEST_TITLES, seasonOf, sessionOf, YEAR_TITLES } from "../site/report-model.js";
 
 const JST = (text) => Date.parse(`${text}+09:00`) / 1000;
 let nextId = 1;
@@ -123,6 +123,40 @@ test("a loss is excused by leading the team, ties included, in at least two thin
   ]).players.get(1);
   assert.deepEqual(row.excused.map((game) => game.alibis), [["评分", "击杀", "助攻", "死得最少"]]);
   assert.equal(row.bestLoss.player.score, 80);
+});
+
+test("the league's year: busiest and latest night, longest game, comeback and records of listed players", () => {
+  const short = { ...match("2026-11-01T21:00:00", true, { 1: { k: 9 }, 2: { k: 30, d: 12 } }), duration: 1200, comeback: null };
+  const late = { ...match("2026-11-02T00:50:00", true), comeback: 13 };
+  const long = { ...match("2026-11-08T14:00:00", false), duration: 3600, comeback: 18 };
+  const listed = (id) => id !== 2;
+  const season = seasonOf(build([long, short, late], [], [2]), listed);
+  assert.deepEqual(season.nights.map((night) => [night.date, night.games]), [["2026-11-01", 2], ["2026-11-08", 1]]);
+  assert.equal(season.busiest.date, "2026-11-01");
+  assert.equal(season.busiest.to, late.start_time + late.duration);
+  assert.equal(season.latest, late);
+  assert.deepEqual([season.longest.match, season.shortest.match, season.comeback.match], [long, short, late]);
+  // Player 2 is hidden: counted in the totals, never named in a record.
+  assert.equal(season.records.k.player.account_id, 1);
+  assert.equal(season.kills, 9 + 30 + 28 * 5);
+  assert.equal(Math.round(season.hours * 60), 20 + 40 + 60);
+});
+
+test("the league's heroes, pairs and hardest feud", () => {
+  const bans = [[0, 0, 0, 50], [1, 0, 1, 50], [2, 1, 0, 1]];
+  const matches = [1, 2, 3].map((day) => ({ ...match(`2026-11-0${day}T21:00:00`, true), picks_bans: bans }));
+  const kill = (id, killer, slot) => ({ match_id: id, slot, killer, allies: 1 });
+  const deaths = [...matches.map((game) => kill(game.match_id, 0, 128)), kill(matches[0].match_id, 128, 0), kill(matches[0].match_id, 1, 129)];
+  const season = seasonOf(build(matches, deaths), Boolean);
+  assert.deepEqual(season.wanted, [{ hero: 50, games: 0, wins: 0, bans: 6 }]);
+  assert.deepEqual([season.heroesSeen, season.popular[0].games, season.popular[0].wins], [10, 3, 3]);
+  assert.deepEqual([season.pairs.best.wins, season.pairs.best.games, season.pairs.worst.wins, season.pairs.worst.games], [3, 3, 0, 3]);
+  assert.deepEqual(season.feud, { killer: 1, victim: 6, count: 3, back: 1 });
+});
+
+test("a year without matches has no boards to fill", () => {
+  const season = seasonOf(build([]), Boolean);
+  assert.deepEqual([season.busiest, season.latest, season.longest, season.records.k, season.pairs.best, season.feud], [null, null, null, null, null, null]);
 });
 
 test("the expense claim prices smokes, dusts and gems, and ranks the year's total", () => {

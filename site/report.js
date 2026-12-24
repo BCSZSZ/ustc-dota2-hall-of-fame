@@ -1,8 +1,8 @@
-// The annual report: report.html?id=<account_id> is one player's boards, without id the list of players.
+// The annual report: report.html?id=<account_id> is one player's boards, without id the league's, ending in the list of players.
 // Red boards (红榜) commend on gold-flecked paper; white boards (白榜) criticise as an official notice.
 
 import { loadDeaths } from "./deaths.js?v=9";
-import { buildReport, FULL_REPORT_GAMES, sessionOf } from "./report-model.js?v=1";
+import { buildReport, FULL_REPORT_GAMES, seasonOf, sessionOf } from "./report-model.js?v=2";
 import { el, formatDuration, hero, isListed, item, loadData, matchHref, playerHref, playerName, state } from "./stats-core.js?v=32";
 
 const YEAR = 2026;
@@ -10,10 +10,12 @@ const wall = document.querySelector("#wall");
 const accountId = Number(new URLSearchParams(location.search).get("id"));
 
 // The session's date everywhere, as on the roll: a game after midnight belongs to the evening before.
-const dayOf = (match) => {
-  const [, month, day] = sessionOf(match.start_time).split("-").map(Number);
+const dayText = (date) => {
+  const [, month, day] = date.split("-").map(Number);
   return `${month} 月 ${day} 日`;
 };
+const dayOf = (match) => dayText(sessionOf(match.start_time));
+const clock = (seconds) => new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(seconds * 1000));
 const shortDate = (date) => date.slice(5).replace("-", "/");
 const score = (value) => Math.round(value);
 
@@ -62,7 +64,7 @@ function tally(count) {
   return marks;
 }
 
-// ---------- 十二页 ----------
+// ---------- 个人版 ----------
 
 function coverBoard(row) {
   const { match, player, won } = row.first;
@@ -320,6 +322,34 @@ function peerBoard(row) {
       verse("劝君更尽一杯酒，下局开黑是故人")));
 }
 
+const COUPLET = "海内存知己，开黑缺一人";
+// The title as a picture in a window of its own: a long press saves it on a phone, the link does on a computer.
+async function showPicture(row, button) {
+  button.disabled = true;
+  try {
+    const { titlePicture } = await import("./report-share.js?v=1");
+    const { title } = row;
+    const name = playerName(row.accountId);
+    const src = await titlePicture({
+      kicker: `${YEAR} 科大内战年报`, name, title, couplet: COUPLET,
+      detail: title.place ? `${title.text}，${title.of} 人里排第 ${title.place}` : title.text,
+      facts: [[String(row.games), "场内战"], [`${row.wins}-${row.losses}`, "胜负"], ...(row.best ? [[String(score(row.best.player.score)), "最高评分"]] : [])],
+      address: `${location.host}${location.pathname.replace(/[^/]*$/, "")}`,
+    });
+    const close = el("button", { type: "button", onclick: () => picture.close() }, "关闭");
+    const picture = el("dialog", { class: "picture", "aria-label": "年度称号图片" },
+      el("img", { src, alt: `${name}：${title.name}` }),
+      el("p", {}, "手机上长按图片保存"),
+      el("nav", {}, el("a", { href: src, download: `${YEAR}年报-${name}.jpg` }, "下载图片"), close));
+    picture.addEventListener("close", () => picture.remove());
+    picture.addEventListener("click", (event) => event.target === picture && picture.close());
+    document.body.append(picture);
+    picture.showModal();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function titleBoard(row) {
   const { title } = row;
   const extras = [...row.titles].filter(([name]) => name !== title.name).sort((a, b) => b[1] - a[1] || state.titleOrder(a[0], b[0])).slice(0, 2);
@@ -330,16 +360,130 @@ function titleBoard(row) {
       el("p", { class: "what" }, title.text, title.place ? [el("br"), `打满 ${FULL_REPORT_GAMES} 场的 ${title.of} 人里排第 ${title.place}`] : null),
       el("p", { class: "say" }, title.line),
       extras.length ? el("p", { class: "tags" }, extras.map(([name, count]) => el("span", {}, `${name} ×${count}`))) : null),
-    verse("海内存知己，开黑缺一人"),
-    el("nav", {}, el("a", { href: playerHref(row.accountId) }, "我的全部数据"), el("a", { href: matchHref(row.best?.match.match_id ?? row.first.match.match_id) }, "最好的一局"), el("a", { href: "./report.html" }, "看别人的榜")));
+    verse(COUPLET),
+    el("nav", {}, el("button", { type: "button", onclick: (event) => showPicture(row, event.currentTarget) }, "存成图片"), el("a", { href: playerHref(row.accountId) }, "全部数据"), el("a", { href: matchHref(row.best?.match.match_id ?? row.first.match.match_id) }, "最佳一局"), el("a", { href: "./report.html#list" }, "别人的榜")));
+}
+
+// ---------- 全员版 ----------
+
+function seasonCover(report, season) {
+  const numbers = [["个比赛日", season.nights.length], ["小时", season.hours.toFixed(1)], ["人上榜", report.players.size], ["个人头", season.kills.toLocaleString("en-US")]];
+  return board("red cover", "封面",
+    el("header", {}, el("p", { class: "kicker" }, `${YEAR} 科大内战年报`), el("h1", { class: "brush" }, "光荣榜")),
+    el("div", { class: "scene" },
+      big(report.matches.length, "场内战"),
+      el("dl", { class: "posts" }, numbers.map(([label, value]) => el("div", {}, el("dd", {}, value), el("dt", {}, label)))),
+      season.deaths ? el("p", { class: "say" }, `平均每 ${Math.round((season.hours * 3600) / season.deaths)} 秒，就有一个人回泉水。`) : null,
+      el("a", { class: "pill", href: "#list" }, "直接找我的榜")),
+    verse("旧时王谢堂前燕，飞入寻常内战家"));
+}
+
+// One string of firecrackers per session, one cracker per game.
+function firecrackers(games) {
+  const string = el("span", { class: "string", "aria-hidden": "true" });
+  const crackers = Array.from({ length: games }, (_, index) =>
+    `<g transform="translate(5 ${1 + index * 3.2}) rotate(${index % 2 ? 38 : -38})"><rect x="-1.5" y=".7" width="3" height="5.2" rx=".4"/><path d="M-1.5 1.9h3M-1.5 4.7h3"/></g>`).join("");
+  const end = 4.6 + games * 3.2;
+  const burst = Array.from({ length: 16 }, (_, i) => {
+    const radius = i % 2 ? 1.1 : 2.7;
+    return `${(5 + radius * Math.sin((i * Math.PI) / 8)).toFixed(2)},${(end + 1.6 + radius * Math.cos((i * Math.PI) / 8)).toFixed(2)}`;
+  }).join(" ");
+  string.innerHTML = `<svg viewBox="0 0 10 ${end + 4.4}"><path class="fuse" d="M5 0V${end}"/>${crackers}<polygon points="${burst}"/></svg>`;
+  return string;
+}
+
+function calendarBoard(season) {
+  const { nights, busiest, latest, endOf } = season;
+  const hours = (busiest.to - busiest.from) / 3600;
+  const dinner = clock(busiest.from) < "18:00" && hours >= 5;
+  const past = clock(endOf(latest)) < "06:00";
+  return board("red calendar", "比赛日",
+    el("header", {}, el("h2", { class: "brush four" }, "开战日历"), el("p", { class: "name" }, "一场一个炮仗")),
+    el("div", { class: "scene" },
+      el("ol", { class: "strings", style: `--cols: ${Math.min(nights.length, 9)}` }, nights.map((night) => {
+        const [, month, day] = night.date.split("-").map(Number);
+        return el("li", { "aria-label": `${dayText(night.date)} ${night.games} 场` }, el("span", {}, `${month}月`), el("b", {}, day), firecrackers(night.games));
+      })),
+      big(busiest.games, "场"),
+      el("p", { class: "say" }, `${dayText(busiest.date)}最能打，${clock(busiest.from)} 开打，${clock(busiest.to)} 收工，${dinner ? "晚饭是抽空吃的。" : "谁也没舍得先走。"}`),
+      el("p", { class: "what" }, `散得最晚的是 ${dayOf(latest)}，打到${past ? "第二天" : ""} ${clock(endOf(latest))}`)),
+    verse("爆竹声中一岁除，春风送我回泉水"));
+}
+
+function scenesBoard(season) {
+  const { longest, shortest, comeback, records } = season;
+  const heads = ({ match }) => `${dayOf(match)}，人头 ${match.radiant_score} 比 ${match.dire_score}`;
+  const who = ({ match, player }) => `${playerName(player.account_id)}的${hero(player.hero).name}，${dayOf(match)}`;
+  const scenes = [
+    [longest, `最长 ${formatDuration(longest.match.duration)}`, heads(longest), "中场应该插播广告。"],
+    [shortest, `最快 ${formatDuration(shortest.match.duration)}`, heads(shortest), "去趟厕所回来，已经散了。"],
+    comeback && [comeback, "最悬的翻盘", `${dayOf(comeback.match)}，胜率一度只剩 ${comeback.match.comeback}%`, "GG 都打了一个 G 了。"],
+    [records.k, `一局 ${records.k.player.k} 杀`, who(records.k), `对面五个人，平均每人摊到 ${(records.k.player.k / 5).toFixed(1)} 次。`],
+    [records.a, `一局 ${records.a.player.a} 助攻`, who(records.a), "哪里有架，哪里就有 TA。"],
+    [records.d, `一局 ${records.d.player.d} 死`, who(records.d), "泉水的地砖都踩薄了。"],
+  ].filter(Boolean);
+  return board("red scenes", "名场面",
+    el("header", {}, el("h2", { class: "brush" }, "名场面")),
+    el("div", { class: "scene" },
+      el("ul", { class: "goods" }, scenes.map(([{ match, player }, title, fact, quip]) => el("li", {}, tile("heroes", player.hero, hero(player.hero).name),
+        el("div", {}, el("a", { href: matchHref(match.match_id) }, el("b", {}, title)), el("span", {}, fact), el("span", {}, quip)))))),
+    verse("人生自古谁无死，留取截图照汗青"));
+}
+
+const HERO_ROWS = 3;
+function heroesBoard(season) {
+  const { popular, wanted, heroesSeen } = season;
+  const busiest = popular.filter((row) => row.games === popular[0].games).map((row) => hero(row.hero).name);
+  const absent = Object.keys(state.heroes).length - heroesSeen;
+  const tiles = (rows, count) => el("div", { class: "heroes", style: `--cols: ${HERO_ROWS}` }, rows.slice(0, HERO_ROWS).map((row) => tile("heroes", row.hero, hero(row.hero).name, row[count])));
+  const [first] = wanted;
+  return board("split", "英雄",
+    el("div", { class: "red half" },
+      el("h2", { class: "brush" }, "劳模榜"),
+      tiles(popular, "games"),
+      el("p", { class: "say" }, busiest.length === 1 ? `${busiest[0]}出勤 ${popular[0].games} 场，全勤奖没有悬念。` : `${busiest.length} 个英雄都出勤 ${popular[0].games} 场，劳模只好并列。`,
+        el("small", {}, `今年上过场的英雄有 ${heroesSeen} 个，${absent ? `还有 ${absent} 个一次都没被想起来` : "一个都没落下"}`))),
+    el("div", { class: "white half" },
+      el("h2", {}, "通缉令"),
+      first ? [
+        tiles(wanted, "bans"),
+        el("p", { class: "say" }, `头号要犯${hero(first.hero).name}，全年被 ban ${first.bans} 次。`,
+          el("small", {}, first.games ? `漏网 ${first.games} 场，${first.wins} 胜 ${first.games - first.wins} 负，${first.wins * 2 > first.games ? "抓得不冤" : "其实没那么可怕"}` : "一次都没让 TA 漏网")),
+      ] : el("p", { class: "say" }, "今年没有英雄被 ban。"),
+      verse("我劝天公重抖擞，不拘一格 ban 人才")));
+}
+
+function feudBoard(season) {
+  const { pairs: { best, worst }, feud } = season;
+  const names = ({ accountIds }) => accountIds.map(playerName).join(" 和 ");
+  const cases = [
+    best && ["模范搭档", names(best), `同队 ${best.games} 场，${best.wins === best.games ? "场场都赢" : `赢了 ${best.wins} 场`}`, "感情稳定，不予拆分"],
+    worst && ["难兄难弟", names(worst), `同队 ${worst.games} 场，${worst.wins ? `赢了 ${worst.wins} 场` : "一场没赢"}`, "交情留着，座位分开"],
+    feud && ["头号恩怨", `${playerName(feud.killer)} 和 ${playerName(feud.victim)}`, `前者送后者回泉水 ${feud.count} 次，后者${feud.back ? `还了 ${feud.back} 次` : "一次没还上"}`, "调解无效，建议同队"],
+  ].filter(Boolean);
+  return board("white feuds", "搭档与恩怨",
+    el("header", {}, el("h2", { class: "title" }, "调解书"), el("p", { class: "docket" }, `内战调〔${YEAR}〕5 号`)),
+    el("div", { class: "scene" },
+      el("ol", { class: "cases" }, cases.map(([title, who, fact, ruling], index) => el("li", {},
+        el("p", { class: "case" }, `案${"一二三"[index]}　${title}`), el("p", { class: "who" }, who), el("p", { class: "what" }, fact), el("p", { class: "ruling brush" }, ruling)))),
+      signature("调解专用章")),
+    verse("同是天涯沦落人，相逢何必曾同队"));
+}
+
+function seasonBoards(report) {
+  const season = seasonOf(report, isListed);
+  if (!report.matches.length) return [playerList(report)];
+  return [seasonCover(report, season), calendarBoard(season), scenesBoard(season), heroesBoard(season), feudBoard(season), playerList(report)];
 }
 
 function playerList(report) {
   const rows = [...report.players.values()].sort((a, b) => b.games - a.games || a.accountId - b.accountId);
-  return [board("red list", "全部选手",
-    el("header", {}, el("p", { class: "kicker" }, `${YEAR} 科大内战年报`), el("h1", { class: "brush" }, "光荣榜")),
+  const list = board("red list", "全部选手",
+    el("header", {}, el("h2", { class: "brush" }, "张榜"), el("p", { class: "name" }, "点名字，看自己的年报")),
     el("ul", {}, rows.map((row) => el("li", {}, el("a", { href: `./report.html?id=${row.accountId}` }, el("b", {}, playerName(row.accountId)), el("span", {}, row.title.name))))),
-    el("nav", {}, el("a", { href: "./" }, "回光荣榜首页")))];
+    el("nav", {}, el("a", { href: "./" }, "回光荣榜首页")));
+  list.id = "list";
+  return list;
 }
 
 // White boards sit between red ones. A game is not both pleaded for and confessed to, and short reports leave out
@@ -376,11 +520,10 @@ let deaths = [];
 function render() {
   const report = buildReport({ matches: state.matches, deaths, listed: isListed, year: YEAR, items: state.items });
   const row = report.players.get(accountId);
-  const boards = !accountId ? playerList(report)
+  const boards = !accountId ? seasonBoards(report)
     : row ? personalBoards(row, report)
-      : [board("red list", "没有这名选手", el("header", {}, el("h1", { class: "brush" }, "光荣榜")), el("p", { class: "say" }, `${YEAR} 年的内战里没有这名选手。`), el("nav", {}, el("a", { href: "./report.html" }, "看全部选手")))];
+      : [board("red list", "没有这名选手", el("header", {}, el("h1", { class: "brush" }, "光荣榜")), el("p", { class: "say" }, `${YEAR} 年的内战里没有这名选手。`), el("nav", {}, el("a", { href: "./report.html#list" }, "看全部选手")))];
   document.title = `${row ? `${playerName(accountId)}的` : ""}内战年报 · 科大光荣榜`;
-  wall.classList.toggle("single", !row);
   wall.replaceChildren(...boards.filter(Boolean));
   // Unbreakable spaces keep a number and its unit on one line.
   for (const node of wall.querySelectorAll(".say, .say small, .what, .fine, .goods span")) {
@@ -394,6 +537,8 @@ try {
   // Only now: names or MMR that arrive earlier would draw boards without scores.
   state.rerender = render;
   render();
+  // The browser looked for #list before there was one.
+  if (location.hash === "#list") document.querySelector("#list")?.scrollIntoView();
 } catch (error) {
   console.error(error);
   wall.replaceChildren(el("p", { class: "note" }, "数据没有读到，刷新再试一次。"));

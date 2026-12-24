@@ -160,6 +160,20 @@ h2 {
   font-weight: 400;
 }
 
+h2.four {
+  font-size: calc(18.5 * var(--u));
+  white-space: nowrap;
+}
+
+.pill {
+  padding: calc(1.8 * var(--u)) calc(6 * var(--u));
+  font-size: calc(4.4 * var(--u));
+  font-weight: 700;
+  color: var(--red-deep);
+  text-decoration: none;
+  background: var(--gold);
+}
+
 .verse {
   font-size: calc(5.2 * var(--u));
   line-height: 1.3;
@@ -538,7 +552,8 @@ h2 {
 /* These are full, so the stamp is only as tall as the signature it covers. */
 .roll .stamp,
 .alibi .stamp,
-.expense .stamp {
+.expense .stamp,
+.feuds .stamp {
   width: calc(21 * var(--u));
 }
 
@@ -872,13 +887,156 @@ nav {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 0 calc(5 * var(--u));
+  gap: 0 calc(4 * var(--u));
   margin-top: calc(1 * var(--u));
   font-size: max(13px, calc(3.8 * var(--u)));
 }
 
 nav a {
   padding-block: calc(2.6 * var(--u));
+}
+
+nav button {
+  align-self: center;
+  padding: calc(1 * var(--u)) calc(3 * var(--u));
+  font: inherit;
+  font-weight: 700;
+  color: var(--red-deep);
+  background: var(--gold);
+  border: 0;
+  cursor: pointer;
+}
+
+.picture {
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  text-align: center;
+  color: var(--gold-pale);
+  background: none;
+  border: 0;
+}
+
+.picture::backdrop {
+  background: #1a0005e6;
+}
+
+.picture img {
+  display: block;
+  width: min(92vw, (100svh - 120px) * 0.75);
+  margin-inline: auto;
+}
+
+.picture p {
+  padding-top: 10px;
+  font-size: 15px;
+}
+
+.picture nav {
+  gap: 24px;
+  font-size: 15px;
+}
+
+/* ---------- 开战日历 ---------- */
+
+.strings {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: start;
+  width: 100%;
+  list-style: none;
+}
+
+.strings li {
+  display: grid;
+  justify-items: center;
+  width: calc(100% / var(--cols));
+  font-size: 13px;
+  line-height: 1.2;
+}
+
+.strings b {
+  font: 900 calc(6 * var(--u))/1.1 Arial, sans-serif;
+  color: var(--gold);
+}
+
+.string {
+  width: calc(10 * var(--u));
+  max-width: 100%;
+  margin-top: calc(1 * var(--u));
+  border-top: calc(0.5 * var(--u)) solid var(--gold);
+}
+
+.string svg {
+  display: block;
+  width: 100%;
+  fill: var(--gold);
+}
+
+.string g path {
+  stroke: var(--red-deep);
+  stroke-width: 0.5;
+}
+
+.string .fuse {
+  stroke: var(--gold-pale);
+  stroke-width: 0.35;
+}
+
+.string polygon {
+  fill: #fff6dc;
+}
+
+/* ---------- 名场面 ---------- */
+
+.scenes .goods {
+  gap: calc(2.4 * var(--u));
+}
+
+.scenes a {
+  text-decoration-color: #ffd56b80;
+  text-underline-offset: 0.2em;
+}
+
+/* ---------- 调解书 ---------- */
+
+.cases {
+  display: grid;
+  gap: calc(3.4 * var(--u));
+  width: 100%;
+  list-style: none;
+}
+
+.cases li {
+  display: grid;
+  gap: calc(0.8 * var(--u));
+  justify-items: center;
+  padding-bottom: calc(3 * var(--u));
+  border-bottom: 1px solid #1f1a1740;
+}
+
+.case {
+  font-family: var(--song);
+  font-size: calc(4.4 * var(--u));
+}
+
+.cases .who {
+  text-wrap: balance;
+  word-break: keep-all;
+  font-size: calc(5.2 * var(--u));
+}
+
+.cases .ruling {
+  margin-top: calc(1 * var(--u));
+  font-size: calc(7.4 * var(--u));
+  transform: rotate(-2deg);
+}
+
+.feuds .scene {
+  gap: calc(1 * var(--u));
+  padding-block: calc(2 * var(--u));
 }
 
 /* ---------- 全部选手 ---------- */
@@ -938,5 +1096,14 @@ nav a {
   .board {
     min-height: 800px;
     box-shadow: 0 18px 40px #1a000566;
+  }
+
+  .list ul {
+    padding-block: 12px;
+  }
+
+  .list a {
+    padding-block: 1px;
+    font-size: 15px;
   }
 }

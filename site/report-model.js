@@ -1,7 +1,7 @@
 // The annual report's numbers (内战年报, report.html): counted league matches of one year only, no page code.
 // Matches come from stats-core.js with scores, lanes and titles filled in; deaths are data/deaths.json rows.
 
-import { averageOf, dateInput, gamesOf, isRadiant, laneSummary, smoothed, won } from "./stats-core.js?v=32";
+import { averageOf, dateInput, gamesOf, isMvp, isRadiant, laneSummary, smoothed, won } from "./stats-core.js?v=32";
 
 // Fewer games than this get the short report and take no part in the title ranking.
 export const FULL_REPORT_GAMES = 5;
@@ -339,5 +339,63 @@ export function buildReport({ matches, deaths, listed, year, items = {} }) {
       titles,
     }];
   }));
-  return { year, matches: counted, sessions, appearances: scores.length, players };
+  return { year, matches: counted, sessions, appearances: scores.length, players, killsOf: (killer, victim) => kills.get(killer)?.get(victim) ?? 0 };
+}
+
+// The whole league's year for the boards everyone shares. Only listed players are named.
+export function seasonOf(report, listed) {
+  const { matches, players, killsOf } = report;
+  const all = matches.flatMap((match) => match.players.map((player) => ({ match, player, won: won(match, player) })));
+  const named = all.filter(({ player }) => listed(player.account_id));
+  const total = (key) => all.reduce((sum, { player }) => sum + (player[key] ?? 0), 0);
+  const endOf = (match) => match.start_time + match.duration;
+  // Seconds since the session opened at 06:00 Tokyo time.
+  const intoSession = (match) => endOf(match) - Date.parse(`${sessionOf(match.start_time)}T06:00:00+09:00`) / 1000;
+  const nights = [...report.sessions].map(([date, games]) => {
+    const held = matches.filter((match) => sessionOf(match.start_time) === date);
+    return { date, games, from: held[0].start_time, to: Math.max(...held.map(endOf)) };
+  });
+
+  const heroes = new Map();
+  const heroRow = (id) => heroes.get(id) ?? heroes.set(id, { hero: id, games: 0, wins: 0, bans: 0 }).get(id);
+  for (const { player, won: win } of all) {
+    heroRow(player.hero).games += 1;
+    heroRow(player.hero).wins += win ? 1 : 0;
+  }
+  for (const match of matches) for (const [, pick, , id] of match.picks_bans ?? []) if (!pick) heroRow(id).bans += 1;
+  const pool = [...heroes.values()];
+
+  const pairs = new Map();
+  for (const { match, player, won: win } of named) {
+    for (const mate of match.players) {
+      if (!listed(mate.account_id) || mate.account_id <= player.account_id || isRadiant(mate) !== isRadiant(player)) continue;
+      const key = `${player.account_id}-${mate.account_id}`;
+      const pair = pairs.get(key) ?? { accountIds: [player.account_id, mate.account_id], games: 0, wins: 0 };
+      pair.games += 1;
+      pair.wins += win ? 1 : 0;
+      pairs.set(key, pair);
+    }
+  }
+  const known = [...pairs.values()].filter((pair) => pair.games >= MATE_GAMES);
+  const best = top(known, (pair) => smoothed(pair.wins, pair.games), (pair) => pair.games);
+  const feud = top([...players.values()].filter((row) => row.nemesis), (row) => row.nemesis.count);
+  const mvpOf = (match) => match && { match, player: match.players.find((player) => isMvp(match, player)) ?? match.players[0] };
+  return {
+    hours: matches.reduce((sum, match) => sum + match.duration, 0) / 3600,
+    kills: total("k"),
+    deaths: total("d"),
+    nights,
+    busiest: top(nights, (night) => night.games),
+    latest: top(matches, intoSession),
+    endOf,
+    longest: mvpOf(top(matches, (match) => match.duration)),
+    shortest: mvpOf(top(matches, (match) => -match.duration)),
+    comeback: mvpOf(top(matches.filter((match) => Number.isFinite(match.comeback)), (match) => -match.comeback)),
+    records: Object.fromEntries(["k", "a", "d"].map((key) => [key, top(named, ({ player }) => player[key], ({ player }) => player.score ?? 0)])),
+    heroesSeen: pool.filter((row) => row.games).length,
+    popular: pool.filter((row) => row.games).sort((a, b) => b.games - a.games || b.wins - a.wins || a.hero - b.hero),
+    wanted: pool.filter((row) => row.bans).sort((a, b) => b.bans - a.bans || a.hero - b.hero),
+    pairs: { best, worst: top(known.filter((pair) => pair !== best), (pair) => -smoothed(pair.wins, pair.games), (pair) => pair.games) },
+    feud: feud && { killer: feud.nemesis.accountId, victim: feud.accountId, count: feud.nemesis.count, back: killsOf(feud.accountId, feud.nemesis.accountId) },
+  };
 }
