@@ -2,7 +2,7 @@
 // Red boards (红榜) commend on gold-flecked paper; white boards (白榜) criticise as an official notice.
 
 import { loadDeaths } from "./deaths.js?v=9";
-import { buildReport, FULL_REPORT_GAMES, seasonOf, sessionOf } from "./report-model.js?v=2";
+import { buildReport, FULL_REPORT_GAMES, seasonOf, sessionOf } from "./report-model.js?v=3";
 import { el, formatDuration, hero, isListed, item, loadData, matchHref, playerHref, playerName, state } from "./stats-core.js?v=32";
 
 const YEAR = 2026;
@@ -161,7 +161,7 @@ function alibiBoard(row) {
   const say = excused.length === losses ? (losses > 1 ? `全年输了 ${losses} 场，场场查明尽力，建议严查队友。` : "全年只输 1 场，查明尽力，建议严查队友。")
     : excused.length * 2 > losses ? `全年输了 ${losses} 场，其中 ${excused.length} 场查明尽力，剩下 ${losses - excused.length} 口锅自己背好。`
     : excused.length ? `全年输了 ${losses} 场，其中 ${excused.length} 场查明尽力，${excused.length > 1 ? "这几口锅" : "这口锅"}请另寻他人。`
-      : losses > 1 ? `全年输了 ${losses} 场，没查到能开脱的证据。最接近的一局如下，酌情从轻。` : "只输过 1 场，没查到能开脱的证据，就一场，不追究了。";
+      : losses > 1 ? `全年输了 ${losses} 场，没有一场够得上免责。评分最高的一局如下，酌情从轻。` : "只输过 1 场，够不上免责。不过就一场，不追究了。";
   const shown = excused.length ? excused.slice(0, ALIBI_ROWS) : [bestLoss];
   return board("white alibi", "败局",
     el("header", {}, el("h2", { class: "title" }, excused.length ? "免责证明" : "从轻发落"), el("p", { class: "docket" }, `内战免〔${YEAR}〕4 号`), el("p", { class: "name" }, `${excused.length ? "兹证明 " : ""}${playerName(row.accountId)} 同志`)),
@@ -173,7 +173,7 @@ function alibiBoard(row) {
       excused.length > ALIBI_ROWS ? el("p", { class: "what" }, `另有 ${excused.length - ALIBI_ROWS} 场，证据同样充分`) : null,
       signature(excused.length ? "免责专用章" : "从轻专用章")),
     verse(excused.length ? "不识队友真面目，只缘身在此队中" : "问君能有几多锅，一江春水向我流"),
-    el("p", { class: "fine" }, "评分、击杀、助攻、伤害、净值、死得最少，至少两项本队最佳才能免责。"));
+    el("p", { class: "fine" }, "评分、击杀、助攻、伤害、净值、死得最少，两项本队最佳且评分满 40 才能免责。"));
 }
 
 // The worst game of the year as a letter of self-criticism, with what went wrong by the numbers.
@@ -486,14 +486,11 @@ function playerList(report) {
   return list;
 }
 
-// White boards sit between red ones. A game is not both pleaded for and confessed to, and short reports leave out
-// the boards that need more games.
+// White boards sit between red ones, and short reports leave out the boards that need more games.
 function personalBoards(row, report) {
-  const confessed = row.worst && row.worst.match !== row.best.match;
-  const pleaded = row.bestLoss && (row.excused.length || !confessed || row.bestLoss.match !== row.worst.match);
-  const alibi = pleaded ? alibiBoard(row) : null;
+  const alibi = row.excused.length || row.bestLoss ? alibiBoard(row) : null;
   const best = row.best ? bestBoard(row, report) : null;
-  const confession = confessed ? confessionBoard(row, report) : null;
+  const confession = row.worst ? confessionBoard(row, report) : null;
   if (row.short) return [coverBoard(row), rollBoard(row, report), best, alibi, confession, row.meatless ? meatlessBoard(row) : null, peerBoard(row), titleBoard(row)];
   return [
     coverBoard(row), rollBoard(row, report), recordBoard(row), alibi, poolBoard(row), meatlessBoard(row), best, confession,

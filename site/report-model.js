@@ -1,7 +1,7 @@
 // The annual report's numbers (内战年报, report.html): counted league matches of one year only, no page code.
 // Matches come from stats-core.js with scores, lanes and titles filled in; deaths are data/deaths.json rows.
 
-import { averageOf, dateInput, gamesOf, isMvp, isRadiant, laneSummary, smoothed, won } from "./stats-core.js?v=32";
+import { averageOf, dateInput, gamesOf, gradeOf, isMvp, isRadiant, laneSummary, smoothed, won } from "./stats-core.js?v=32";
 
 // Fewer games than this get the short report and take no part in the title ranking.
 export const FULL_REPORT_GAMES = 5;
@@ -210,7 +210,8 @@ function poolOf(games) {
   return [...pool.values()].sort((a, b) => b.games - a.games || b.wins - a.wins || a.hero - b.hero);
 }
 
-// What excuses a loss: nobody on the team did better in at least this many of these.
+// What excuses a loss: nobody on the team did better in at least this many of these, and the game's grade is not a D.
+// The totals alone would excuse cores for being cores: most kills and damage with the lowest score on the team.
 const ALIBI_COUNT = 2;
 const ALIBIS = [
   ["评分", (player) => player.score], ["击杀", (player) => player.k], ["助攻", (player) => player.a],
@@ -290,8 +291,12 @@ export function buildReport({ matches, deaths, listed, year, items = {} }) {
     const games = gamesBy.get(id);
     const scored = games.filter((game) => Number.isFinite(game.player.score));
     const best = top(scored, (game) => game.player.score);
-    const worst = top(scored, (game) => -game.player.score);
-    const lost = games.filter((game) => !game.won).map((game) => ({ ...game, alibis: alibisOf(game) }));
+    // One game gets one verdict: the only game is not also the worst, the worst is never excused, and what stands in
+    // for an excused loss is neither the worst nor the best.
+    const lowest = top(scored, (game) => -game.player.score);
+    const worst = lowest?.match === best?.match ? null : lowest;
+    const lost = games.filter((game) => !game.won && game.match !== worst?.match).map((game) => ({ ...game, alibis: alibisOf(game) }));
+    const bestLoss = top(lost.filter((game) => Number.isFinite(game.player.score)), (game) => game.player.score);
     const posts = [1, 2, 3, 4, 5].map((position) => games.filter((game) => game.player.pos === position).length);
     const sumOf = (key) => games.reduce((sum, game) => sum + (game.player[key] ?? 0), 0);
     const meatless = games.filter((game) => isMeatless(game.player));
@@ -311,8 +316,9 @@ export function buildReport({ matches, deaths, listed, year, items = {} }) {
       pool: poolOf(games),
       posts,
       // Losses with an excuse, the best excused first; without any, the best-scored loss stands in.
-      excused: lost.filter((game) => game.alibis.length >= ALIBI_COUNT).sort((a, b) => b.alibis.length - a.alibis.length || b.player.score - a.player.score),
-      bestLoss: top(lost.filter((game) => Number.isFinite(game.player.score)), (game) => game.player.score),
+      excused: lost.filter((game) => game.alibis.length >= ALIBI_COUNT && !["D", null].includes(gradeOf(game.player.score)))
+        .sort((a, b) => b.alibis.length - a.alibis.length || b.player.score - a.player.score),
+      bestLoss: bestLoss?.match === best?.match ? null : bestLoss,
       support: (posts[3] + posts[4]) * 2 >= games.length,
       observers: sumOf("obs"),
       sentries: sumOf("sen"),

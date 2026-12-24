@@ -125,6 +125,29 @@ test("a loss is excused by leading the team, ties included, in at least two thin
   assert.equal(row.bestLoss.player.score, 80);
 });
 
+test("one game gets one verdict: the worst is never excused, and a D grade can't be, whatever the totals", () => {
+  const core = { k: 13, d: 1, nw: 20000, hd: 30000 };
+  const row = build([
+    match("2026-11-01T21:00:00", true, { 1: { score: 90 } }),
+    match("2026-11-02T21:00:00", false, { 1: { ...core, score: 39.6 } }), // shown as 40, a C
+    match("2026-11-03T21:00:00", false, { 1: { ...core, score: 39.4 } }),
+    match("2026-11-04T21:00:00", false, { 1: { ...core, score: 16 } }),
+  ]).players.get(1);
+  assert.deepEqual(row.excused.map((game) => game.player.score), [39.6]);
+  assert.equal(row.worst.player.score, 16);
+  // Even a good worst game is only confessed to.
+  const good = build([match("2026-11-01T21:00:00", true, { 1: { score: 90 } }), match("2026-11-02T21:00:00", false, { 1: { ...core, score: 60 } })]).players.get(1);
+  assert.deepEqual([good.worst.player.score, good.excused, good.bestLoss], [60, [], null]);
+});
+
+test("the best game is not let off as a loss, and the only game is not also the worst", () => {
+  const weak = { k: 0, d: 9, a: 0 };
+  const only = build([match("2026-11-01T21:00:00", false, { 1: { ...weak, score: 30 } })]).players.get(1);
+  assert.deepEqual([only.best.player.score, only.worst, only.excused, only.bestLoss], [30, null, [], null]);
+  const three = build([95, 45, 20].map((score, day) => match(`2026-11-0${day + 1}T21:00:00`, score === 95, { 1: { ...weak, score } }))).players.get(1);
+  assert.deepEqual([three.best.player.score, three.bestLoss.player.score, three.worst.player.score], [95, 45, 20]);
+});
+
 test("the league's year: busiest and latest night, longest game, comeback and records of listed players", () => {
   const short = { ...match("2026-11-01T21:00:00", true, { 1: { k: 9 }, 2: { k: 30, d: 12 } }), duration: 1200, comeback: null };
   const late = { ...match("2026-11-02T00:50:00", true), comeback: 13 };
@@ -175,7 +198,7 @@ test("the confession lists what went wrong in the worst game, and only that", ()
   const row = build([match("2026-11-01T21:00:00", false, { 1: bad, 6: { score: 5 } }), match("2026-11-02T21:00:00", true)]).players.get(1);
   assert.equal(row.worstPlace, 2);
   assert.deepEqual(row.faults, { lane: 800, mostDeaths: 9, deaths: null, fights: 0.3, dead: 400, goldLost: 1500, noKill: 0 });
-  const fine = build([match("2026-11-01T21:00:00", false, { 1: { d: 8, k: 2 }, 2: { d: 8 } })]).players.get(1);
+  const fine = build([match("2026-11-01T21:00:00", false, { 1: { d: 8, k: 2 }, 2: { d: 8 } }), match("2026-11-02T21:00:00", true, { 1: { k: 1, score: 60 } })]).players.get(1);
   assert.deepEqual(fine.faults, { lane: null, mostDeaths: null, deaths: 8, fights: null, dead: null, goldLost: null, noKill: null });
   assert.equal(fine.mostKills.player.k, 2);
 });
