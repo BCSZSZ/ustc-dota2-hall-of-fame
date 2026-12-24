@@ -338,7 +338,8 @@ function playerList(report) {
   const rows = [...report.players.values()].sort((a, b) => b.games - a.games || a.accountId - b.accountId);
   return [board("red list", "全部选手",
     el("header", {}, el("p", { class: "kicker" }, `${YEAR} 科大内战年报`), el("h1", { class: "brush" }, "光荣榜")),
-    el("ul", {}, rows.map((row) => el("li", {}, el("a", { href: `./report.html?id=${row.accountId}` }, el("b", {}, playerName(row.accountId)), el("span", {}, row.title.name))))))];
+    el("ul", {}, rows.map((row) => el("li", {}, el("a", { href: `./report.html?id=${row.accountId}` }, el("b", {}, playerName(row.accountId)), el("span", {}, row.title.name))))),
+    el("nav", {}, el("a", { href: "./" }, "回光荣榜首页")))];
 }
 
 // White boards sit between red ones. A game is not both pleaded for and confessed to, and short reports leave out

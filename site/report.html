@@ -29,7 +29,7 @@
       // sw.js checks version.json once per page load and serves unchanged files locally. Local servers skip it.
       if (!["localhost", "127.0.0.1"].includes(location.hostname)) navigator.serviceWorker?.register("./sw.js");
     </script>
-    <script src="./report.js?v=1" type="module"></script>
+    <script src="./report.js?v=2" type="module"></script>
   </head>
   <body>
     <main id="wall" class="wall" aria-live="polite"><p class="note">正在张榜……</p></main>

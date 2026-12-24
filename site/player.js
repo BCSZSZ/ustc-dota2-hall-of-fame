@@ -5,11 +5,12 @@ import { positionProfile } from "./matchmaker-model.js?v=13";
 import { peersSection } from "./peers.js?v=2";
 import { laneSection } from "./positions.js?v=7";
 import {
-  LANE_TEXT, averageDims, averageOf, bindRange, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, itemLabel, kda,
+  LANE_TEXT, averageDims, averageOf, bindRange, dateInput, el, formatDate, gamesOf, gradeBadge, hero, heroIcon, heroLabel, item, itemLabel, kda,
   loadData, matchHref, meanOf, playerName, playerSummary, publicHeroPool, rate, record, rounded, scoreText, scoreTip, section, methodLink,
   smoothed, sortableTable, state, statCard, titleChips, visibleMatches,
 } from "./stats-core.js?v=32";
 
+const REPORT_YEAR = 2026;
 const TABS = { league: "联赛", public: "常规比赛" };
 let tab = new URLSearchParams(location.hash.slice(1)).get("tab") === "public" ? "public" : "league";
 
@@ -323,6 +324,10 @@ async function load() {
   if (!accountId || !state.roster.includes(accountId)) {
     status.textContent = accountId ? "这名选手不在光荣榜名单里。" : "链接里缺少选手 ID。";
     return;
+  }
+  if (gamesOf(accountId, state.matches).some(({ match }) => dateInput(match.start_time).startsWith(`${REPORT_YEAR}-`))) {
+    document.querySelector(".draft-header-inner").append(
+      el("a", { class: "hero-matchmaker hero-report", href: `./report.html?id=${accountId}` }, `${REPORT_YEAR} 年报 `, el("span", { "aria-hidden": "true" }, "→")));
   }
   const page = document.querySelector("#playerPage");
   state.rerender = () => {

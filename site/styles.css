@@ -263,6 +263,11 @@ button {
   background: #680014;
 }
 
+.hero-report {
+  color: var(--red-950);
+  background: var(--gold-300);
+}
+
 .hero-matchmaker:hover {
   color: var(--red-950);
   background: var(--gold-100);
