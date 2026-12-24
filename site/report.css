@@ -1,0 +1,942 @@
+/* The annual report's boards. Every size inside a board is a multiple of --u: about 1% of the board's width, less on
+   a short screen so that one board still fits it. On a desktop the boards hang side by side at a fixed size. */
+
+:root {
+  color-scheme: light;
+  --u: min(1vw, 100svh / 205);
+  --wall: #4b0010;
+  --red: #b80f1f;
+  --red-deep: #7d0014;
+  --gold: #ffd56b;
+  --gold-pale: #fff0b8;
+  --paper: #f7f3e8;
+  --ink: #1f1a17;
+  --notice: #c8141c;
+  --song: "Songti SC", "STSong", "SimSun", serif;
+  /* Loaded for the headings' own characters only (report.js), so running text must not name it. */
+  --song-heavy: "Noto Serif SC", "Songti SC", "STSong", "SimSun", serif;
+  --brush: "Ma Shan Zheng", "Kaiti SC", "STKaiti", "KaiTi", serif;
+}
+
+* {
+  box-sizing: border-box;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  background: var(--wall);
+  scroll-snap-type: y proximity;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  color: var(--gold-pale);
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif;
+  line-height: 1.55;
+}
+
+a {
+  color: inherit;
+}
+
+.note {
+  padding: 40vh 20px;
+  text-align: center;
+}
+
+.brush {
+  font-family: var(--brush);
+  font-weight: 400;
+}
+
+/* ---------- 榜 ---------- */
+
+.board {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-height: 100vh;
+  min-height: 100svh;
+  overflow: hidden;
+  scroll-snap-align: start;
+  text-align: center;
+}
+
+.board > * {
+  position: relative;
+  padding-inline: calc(9 * var(--u));
+}
+
+.board > :first-child {
+  padding-top: calc(11 * var(--u));
+}
+
+.board > :last-child {
+  padding-bottom: calc(10 * var(--u));
+}
+
+/* Red paper with gold flecks (洒金红纸). */
+.red {
+  color: var(--gold-pale);
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' fill='%23ffd56b'%3E%3Cpolygon points='62.3,99.1 64.2,98.0 67.7,99.6 65.7,102.2 62.5,102.0' opacity='.35'/%3E%3Cpolygon points='107.0,27.4 109.2,26.4 111.2,27.6 110.1,28.9 107.7,29.2' opacity='.55'/%3E%3Cpolygon points='32.4,174.8 33.1,174.2 33.6,174.8 33.5,175.8 32.7,175.8' opacity='.35'/%3E%3Cpolygon points='151.2,121.5 154.2,119.2 155.4,121.5 154.8,124.2 152.5,124.3' opacity='.55'/%3E%3Cpolygon points='133.2,164.7 134.1,164.3 135.5,164.8 134.8,165.7 133.5,165.5' opacity='.55'/%3E%3Cpolygon points='61.4,73.8 62.1,73.3 62.9,73.9 62.7,74.9 61.7,74.9' opacity='.35'/%3E%3Cpolygon points='81.1,34.8 82.1,34.3 82.6,34.9 82.4,35.6 81.5,35.5' opacity='.35'/%3E%3Cpolygon points='11.6,26.4 14.1,24.3 16.0,26.7 15.3,28.3 12.4,28.4' opacity='.8'/%3E%3Cpolygon points='150.2,35.1 152.1,33.2 153.6,35.4 152.7,38.7 150.4,38.4' opacity='.8'/%3E%3Cpolygon points='48.7,50.7 50.1,50.0 51.7,50.7 50.7,51.8 49.0,52.2' opacity='.8'/%3E%3Cpolygon points='115.5,136.4 118.2,135.2 119.6,136.7 119.2,138.2 116.5,139.0' opacity='.8'/%3E%3Cpolygon points='9.7,172.7 11.2,171.3 12.4,172.7 11.6,174.0 10.1,174.4' opacity='.8'/%3E%3Cpolygon points='55.0,6.8 56.1,5.3 57.2,6.7 56.5,8.1 55.1,8.3' opacity='.8'/%3E%3Cpolygon points='86.3,137.7 88.2,136.5 88.8,137.7 88.7,139.2 86.9,138.8' opacity='.55'/%3E%3Cpolygon points='159.3,103.0 162.3,101.0 164.5,103.6 163.3,106.1 160.6,106.4' opacity='.55'/%3E%3Cpolygon points='44.8,22.3 47.2,21.2 49.1,22.5 47.8,24.9 46.2,24.9' opacity='.8'/%3E%3Cpolygon points='109.0,67.5 111.2,66.9 112.8,67.7 112.1,69.1 109.9,69.4' opacity='.55'/%3E%3Cpolygon points='25.9,172.7 27.1,171.6 27.6,172.8 27.5,173.6 26.4,174.0' opacity='.55'/%3E%3Cpolygon points='149.2,28.6 150.1,27.8 151.2,28.9 150.4,30.1 149.2,29.5' opacity='.35'/%3E%3Cpolygon points='189.4,14.5 191.2,13.4 192.9,14.8 192.3,16.4 190.2,16.2' opacity='.55'/%3E%3C/svg%3E"),
+    radial-gradient(120% 70% at 50% 28%, #d61f2f, var(--red) 52%, #93001a);
+}
+
+.white {
+  color: var(--ink);
+  background:
+    linear-gradient(90deg, #0000 49.9%, #1f1a170a 50%, #0000 50.3%),
+    linear-gradient(#0000 49.9%, #1f1a170a 50%, #0000 50.3%),
+    radial-gradient(110% 80% at 40% 20%, #fffdf6, var(--paper) 60%, #ebe4d2);
+}
+
+/* Double gold rule around a red board. */
+.board.red::before {
+  content: "";
+  position: absolute;
+  inset: calc(3.4 * var(--u));
+  padding: 0;
+  border: max(3px, calc(0.9 * var(--u))) double var(--gold);
+  pointer-events: none;
+}
+
+h1,
+h2 {
+  font-size: calc(23 * var(--u));
+  font-weight: 400;
+  line-height: 1.05;
+  color: var(--gold);
+}
+
+.kicker {
+  font-size: calc(4.2 * var(--u));
+  color: var(--gold);
+}
+
+.name {
+  margin-top: calc(1.5 * var(--u));
+  font-size: calc(6 * var(--u));
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.scene {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: calc(3.4 * var(--u));
+  padding-block: calc(4 * var(--u));
+}
+
+.what {
+  text-wrap: balance;
+  font-size: max(13px, calc(4 * var(--u)));
+  color: var(--gold);
+}
+
+.say {
+  max-width: calc(78 * var(--u));
+  font-size: calc(4.7 * var(--u));
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+/* Break after punctuation only (report.js makes the spaces unbreakable), never inside a name or a number's unit. */
+.say,
+.what,
+.fine,
+.goods span {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.say small {
+  display: block;
+  margin-top: calc(1.6 * var(--u));
+  font-size: max(13px, calc(3.7 * var(--u)));
+  font-weight: 400;
+}
+
+.verse {
+  font-size: calc(5.2 * var(--u));
+  line-height: 1.3;
+  color: var(--gold);
+}
+
+.big {
+  display: flex;
+  align-items: baseline;
+  gap: calc(1.6 * var(--u));
+  color: var(--gold);
+  line-height: 1;
+}
+
+.big b {
+  font: 900 calc(24 * var(--u))/0.9 Arial, sans-serif;
+  letter-spacing: -0.04em;
+}
+
+.big span {
+  font-size: calc(4.4 * var(--u));
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(1.8 * var(--u));
+}
+
+.tags span {
+  padding: calc(0.7 * var(--u)) calc(2.8 * var(--u));
+  font-size: max(13px, calc(3.6 * var(--u)));
+  font-weight: 700;
+  color: var(--red-deep);
+  background: var(--gold);
+}
+
+/* ---------- 单色印刷的英雄头像 ---------- */
+
+.print {
+  position: relative;
+  width: calc(64 * var(--u));
+  aspect-ratio: 16 / 9;
+}
+
+.print .dots {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #fff;
+  filter: contrast(7);
+}
+
+.print img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: grayscale(1) brightness(1.02) contrast(0.95) blur(0.5px);
+}
+
+.print .dots::after {
+  content: "";
+  position: absolute;
+  inset: -60%;
+  background: radial-gradient(circle, #000, #fff 72%) 0 0 / calc(1.15 * var(--u)) calc(1.15 * var(--u));
+  mix-blend-mode: hard-light;
+  opacity: 0.55;
+  transform: rotate(32deg);
+}
+
+/* On red boards the print is dark red on a gold plate: black turns red, white turns gold. */
+.red .print {
+  isolation: isolate;
+  outline: calc(1.1 * var(--u)) solid var(--gold);
+  background: var(--gold);
+}
+
+.red .print .dots {
+  mix-blend-mode: multiply;
+}
+
+.red .print::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--red-deep);
+  mix-blend-mode: lighten;
+}
+
+.white .print {
+  outline: calc(0.4 * var(--u)) solid var(--ink);
+  outline-offset: calc(1.2 * var(--u));
+}
+
+.seal {
+  position: absolute;
+  z-index: 1;
+  right: calc(-5 * var(--u));
+  bottom: calc(-5 * var(--u));
+  display: grid;
+  place-items: center;
+  width: calc(17 * var(--u));
+  height: calc(17 * var(--u));
+  font-size: calc(13 * var(--u));
+  line-height: 1;
+  color: #fff6dc;
+  background: var(--red);
+  outline: calc(0.7 * var(--u)) solid #fff6dc;
+  outline-offset: calc(-1.8 * var(--u));
+  transform: rotate(-7deg);
+}
+
+.kda {
+  display: flex;
+  justify-content: center;
+  gap: calc(7 * var(--u));
+}
+
+.kda div {
+  display: flex;
+  align-items: baseline;
+  gap: calc(1 * var(--u));
+}
+
+.kda dd {
+  font: 900 calc(13 * var(--u))/1 Arial, sans-serif;
+  letter-spacing: -0.03em;
+}
+
+.kda dt {
+  order: 1;
+  font-size: calc(4.2 * var(--u));
+}
+
+.red .kda dd {
+  color: var(--gold);
+}
+
+/* Small pictures in lists keep the two inks but drop the dots, which would swallow them. */
+.print.tile {
+  width: 100%;
+}
+
+.print.tile.items {
+  aspect-ratio: 4 / 3;
+}
+
+.red .print.tile {
+  margin: 0;
+  outline-width: calc(0.4 * var(--u));
+}
+
+.print.tile .dots {
+  filter: none;
+}
+
+.print.tile .dots::after {
+  content: none;
+}
+
+.print.tile img {
+  filter: grayscale(1) brightness(1.15) contrast(1.35);
+}
+
+/* Screen, not lighten: the greys of a dotless picture go through orange instead of olive. */
+.red .print.tile::after {
+  mix-blend-mode: screen;
+}
+
+.print.tile b {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  padding: 0 calc(1.2 * var(--u));
+  font-size: max(13px, calc(3.6 * var(--u)));
+  line-height: 1.35;
+  color: var(--gold-pale);
+  background: var(--red-deep);
+}
+
+/* ---------- 封面 ---------- */
+
+.cover h1,
+.list h1 {
+  font-size: calc(26 * var(--u));
+  white-space: nowrap;
+}
+
+.red .print {
+  margin-bottom: calc(4 * var(--u));
+}
+
+/* ---------- 点名册 ---------- */
+
+.days {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(2.4 * var(--u)) 0;
+  width: 100%;
+  list-style: none;
+}
+
+.days li {
+  display: grid;
+  justify-items: center;
+  gap: calc(0.8 * var(--u));
+  width: calc(100% / var(--cols));
+  font-size: max(13px, calc(3.5 * var(--u)));
+  line-height: 1.3;
+}
+
+.roll .days b {
+  display: grid;
+  place-items: center;
+  width: calc(50 * var(--u) / var(--cols));
+  aspect-ratio: 1;
+  font-size: calc(39 * var(--u) / var(--cols));
+  font-weight: 400;
+  line-height: 1;
+  color: #fff9ea;
+  background: var(--notice);
+}
+
+.days li:nth-child(odd) b {
+  transform: rotate(-3deg);
+}
+
+.days li:nth-child(3n) b {
+  transform: rotate(4deg);
+}
+
+.roll .days .away b {
+  color: #1f1a1780;
+  background: none;
+  outline: 1px dashed #1f1a1780;
+}
+
+.roll .scene {
+  padding-block: calc(2 * var(--u));
+}
+
+.roll .sign {
+  margin-top: calc(-3 * var(--u));
+}
+
+/* ---------- 战绩 ---------- */
+
+.nights {
+  display: grid;
+  gap: calc(1.8 * var(--u));
+  list-style: none;
+}
+
+.nights li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(1.1 * var(--u));
+}
+
+.nights span {
+  width: calc(13 * var(--u));
+  font-size: max(13px, calc(3.6 * var(--u)));
+  text-align: left;
+}
+
+.nights b {
+  display: grid;
+  place-items: center;
+  width: calc(var(--mark) * var(--u));
+  height: calc(var(--mark) * var(--u));
+  font-size: calc(var(--mark) * 0.82 * var(--u));
+  font-weight: 400;
+  line-height: 1;
+}
+
+.nights .win {
+  color: var(--red-deep);
+  background: var(--gold);
+}
+
+.nights .loss {
+  color: var(--gold-pale);
+  background: #5c000f;
+}
+
+.nights .run {
+  box-shadow: 0 calc(0.9 * var(--u)) 0 #fff6dc;
+}
+
+/* ---------- 点将录 ---------- */
+
+.heroes {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(1.6 * var(--u));
+  width: 100%;
+}
+
+.heroes .print.tile {
+  width: calc((100% - (var(--cols) - 1) * 1.6 * var(--u)) / var(--cols));
+}
+
+.posts {
+  display: flex;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.posts div {
+  display: grid;
+}
+
+.posts dd {
+  font: 900 calc(9 * var(--u))/1 Arial, sans-serif;
+  color: var(--gold);
+}
+
+.posts dt {
+  order: 1;
+  font-size: max(13px, calc(3.5 * var(--u)));
+}
+
+.posts .none {
+  opacity: 0.45;
+}
+
+/* ---------- 免责证明和打铁铺的清单 ---------- */
+
+.goods {
+  display: grid;
+  gap: calc(3 * var(--u));
+  width: 100%;
+  list-style: none;
+}
+
+.goods li {
+  display: grid;
+  grid-template-columns: calc(25 * var(--u)) 1fr;
+  align-items: center;
+  gap: calc(3.4 * var(--u));
+  text-align: left;
+}
+
+.goods div {
+  display: grid;
+  line-height: 1.4;
+}
+
+.goods b {
+  font-size: calc(4.8 * var(--u));
+}
+
+.red .goods b {
+  color: var(--gold);
+}
+
+.goods span {
+  font-size: max(13px, calc(3.6 * var(--u)));
+}
+
+.alibi,
+.forge {
+  grid-template-rows: auto 1fr auto auto;
+}
+
+.red .fine {
+  padding-top: calc(1 * var(--u));
+  color: #ffe3a3;
+}
+
+/* These are full, so the stamp is only as tall as the signature it covers. */
+.roll .stamp,
+.alibi .stamp,
+.expense .stamp {
+  width: calc(21 * var(--u));
+}
+
+.alibi .scene {
+  gap: calc(2.2 * var(--u));
+  padding-block: calc(1.5 * var(--u));
+}
+
+/* ---------- 点灯 ---------- */
+
+.lanterns {
+  width: 100%;
+}
+
+.lanterns svg {
+  display: block;
+  width: 100%;
+}
+
+.lanterns .round {
+  fill: var(--gold);
+}
+
+.lanterns .tall {
+  fill: #fffbe9;
+}
+
+.lanterns .rib {
+  fill: none;
+  stroke: var(--red);
+  stroke-width: 0.05;
+}
+
+.lanterns .rope {
+  stroke: var(--gold);
+  stroke-width: 0.04;
+}
+
+.lamp .scene {
+  gap: calc(2.8 * var(--u));
+}
+
+/* ---------- 通报 ---------- */
+
+.white .office {
+  padding-bottom: calc(2.6 * var(--u));
+  font-family: var(--song-heavy);
+  font-size: calc(8.6 * var(--u));
+  font-weight: 900;
+  line-height: 1.15;
+  color: var(--notice);
+  white-space: nowrap;
+}
+
+.docket {
+  padding-top: calc(2 * var(--u));
+  border-top: max(3px, calc(0.9 * var(--u))) double var(--notice);
+  font-family: var(--song);
+  font-size: max(13px, calc(3.7 * var(--u)));
+}
+
+.white h2 {
+  font-family: var(--song-heavy);
+  font-size: calc(6.6 * var(--u));
+  font-weight: 900;
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.white .title {
+  padding-bottom: calc(2.6 * var(--u));
+  font-size: calc(14 * var(--u));
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+}
+
+.white .what {
+  color: #6b5f55;
+}
+
+.white .big {
+  color: var(--notice);
+}
+
+.white .print.tile {
+  outline-width: 1px;
+  outline-offset: 0;
+}
+
+/* ---------- 报销单 ---------- */
+
+.expense .goods li {
+  grid-template-columns: calc(17 * var(--u)) 1fr auto;
+  padding-bottom: calc(2 * var(--u));
+  border-bottom: 1px solid #1f1a1740;
+}
+
+.expense .goods {
+  gap: calc(2 * var(--u));
+}
+
+.expense .scene {
+  gap: calc(2 * var(--u));
+  padding-block: calc(1.5 * var(--u));
+}
+
+.total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  width: 100%;
+  font-size: calc(4.8 * var(--u));
+  font-weight: 700;
+}
+
+.total b {
+  font-size: calc(9 * var(--u));
+  line-height: 1;
+  color: var(--notice);
+}
+
+/* The leader's ruling, written across the form. */
+.ruling {
+  font-size: calc(15 * var(--u));
+  line-height: 1;
+  color: var(--notice);
+  transform: rotate(-5deg);
+}
+
+.notice .print {
+  width: calc(50 * var(--u));
+  margin-block: calc(1 * var(--u));
+}
+
+.body {
+  font-family: var(--song);
+  font-size: calc(4.5 * var(--u));
+  line-height: 1.75;
+  text-align: justify;
+  text-indent: 2em;
+}
+
+.body b {
+  color: var(--notice);
+}
+
+.sign {
+  position: relative;
+  justify-self: end;
+  padding: calc(3 * var(--u)) calc(2 * var(--u));
+  font-family: var(--song);
+  font-size: calc(4.2 * var(--u));
+}
+
+.stamp {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: calc(31 * var(--u));
+  color: var(--notice);
+  opacity: 0.8;
+  mix-blend-mode: multiply;
+  transform: translate(-58%, -52%) rotate(-11deg);
+}
+
+.stamp svg {
+  display: block;
+  font-family: var(--song-heavy);
+  font-weight: 900;
+}
+
+/* ---------- 检讨书 ---------- */
+
+/* The game's score marked the way a teacher marks a paper. */
+.exhibit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(8 * var(--u));
+}
+
+.exhibit .print {
+  width: calc(42 * var(--u));
+}
+
+.grade {
+  font-size: calc(5 * var(--u));
+  font-weight: 700;
+  color: var(--notice);
+  border-bottom: max(3px, calc(1.4 * var(--u))) double;
+  transform: rotate(-7deg);
+}
+
+.grade b {
+  font: italic 900 calc(19 * var(--u))/1 Arial, sans-serif;
+  letter-spacing: -0.04em;
+}
+
+/* Ruled letter paper: one line under every line of text. */
+.confession .body p {
+  background: linear-gradient(#0000 calc(100% - 1px), #c8141c59 0) 0 0 / 100% 1.75em;
+}
+
+.confession .dear {
+  text-indent: 0;
+}
+
+.confession .sign {
+  text-align: center;
+}
+
+.fine {
+  text-wrap: balance;
+  font-size: max(13px, calc(3.5 * var(--u)));
+  color: #6b5f55;
+}
+
+/* ---------- 搭档与冤家 ---------- */
+
+.split {
+  grid-template-rows: 1fr 1fr;
+}
+
+.half {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: calc(2.6 * var(--u));
+}
+
+.split .half {
+  padding-block: calc(7 * var(--u));
+}
+
+.half h2 {
+  font-size: calc(15 * var(--u));
+}
+
+.half.white h2 {
+  font-size: calc(11 * var(--u));
+  color: var(--notice);
+}
+
+.who {
+  font-size: calc(7 * var(--u));
+  font-weight: 800;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.big.mid b,
+.half .big b {
+  font-size: calc(13 * var(--u));
+}
+
+.tally {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: calc(1.6 * var(--u)) calc(2.2 * var(--u));
+}
+
+.tally svg {
+  width: calc(9.4 * var(--u));
+  overflow: visible;
+}
+
+.tally path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 4.4;
+  stroke-linecap: round;
+}
+
+.white .verse {
+  color: var(--notice);
+}
+
+/* ---------- 年度称号 ---------- */
+
+.final {
+  grid-template-rows: auto 1fr auto auto auto;
+}
+
+/* A gold scroll with the title written top to bottom. */
+.scroll {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  justify-content: center;
+  justify-self: center;
+  align-self: center;
+  gap: calc(2 * var(--u));
+  margin-block: calc(4 * var(--u));
+}
+
+.board > .scroll {
+  padding: calc(5 * var(--u)) calc(6 * var(--u));
+  background: linear-gradient(90deg, #f0bd4c, var(--gold) 18% 82%, #f0bd4c);
+  outline: calc(0.5 * var(--u)) solid var(--red-deep);
+  outline-offset: calc(-1.8 * var(--u));
+  box-shadow: 0 calc(-1.6 * var(--u)) 0 var(--red-deep), 0 calc(1.6 * var(--u)) 0 var(--red-deep), 0 calc(4 * var(--u)) calc(7 * var(--u)) #3d000a80;
+}
+
+.scroll h2,
+.scroll .group {
+  writing-mode: vertical-rl;
+  line-height: 1;
+  color: #8b0015;
+}
+
+/* --chars is the title's length: up to four characters at full size, longer ones shrink to the same height. */
+.scroll h2 {
+  font-size: min(calc(19 * var(--u)), calc(78 * var(--u)) / var(--chars));
+}
+
+.scroll .group {
+  align-self: flex-start;
+  padding: calc(1.6 * var(--u)) calc(1 * var(--u));
+  font-size: calc(6.6 * var(--u));
+  color: var(--gold-pale);
+  background: #a50f1c;
+}
+
+.final .scene {
+  gap: calc(2 * var(--u));
+  padding-block: calc(1 * var(--u)) calc(2 * var(--u));
+}
+
+nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 calc(5 * var(--u));
+  margin-top: calc(1 * var(--u));
+  font-size: max(13px, calc(3.8 * var(--u)));
+}
+
+nav a {
+  padding-block: calc(2.6 * var(--u));
+}
+
+/* ---------- 全部选手 ---------- */
+
+.list ul {
+  display: grid;
+  align-content: start;
+  padding-block: calc(5 * var(--u));
+  list-style: none;
+}
+
+.list a {
+  display: flex;
+  justify-content: space-between;
+  gap: calc(3 * var(--u));
+  padding-block: calc(2.4 * var(--u));
+  border-bottom: 1px solid #ffd56b55;
+  font-size: calc(4.3 * var(--u));
+  text-decoration: none;
+}
+
+.list li b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list li span {
+  flex: none;
+  color: var(--gold);
+}
+
+:focus-visible {
+  outline: 3px solid var(--gold);
+  outline-offset: 2px;
+}
+
+/* ---------- 桌面：一面墙，榜并排贴着 ---------- */
+
+@media (min-width: 700px) {
+  :root {
+    --u: 4px;
+  }
+
+  html {
+    scroll-snap-type: none;
+  }
+
+  .wall {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, 400px);
+    justify-content: center;
+    gap: 36px;
+    padding: 40px 24px;
+  }
+
+  .board {
+    min-height: 800px;
+    box-shadow: 0 18px 40px #1a000566;
+  }
+}

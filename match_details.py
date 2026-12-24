@@ -13,7 +13,7 @@ import httpx
 from PIL import Image
 
 # Bump when summaries or detail files gain fields; older matches are refetched once.
-SUMMARY_VERSION = 14
+SUMMARY_VERSION = 15
 IMAGE_CDN = "https://cdn.cloudflare.steamstatic.com"
 HERO_IMAGE_SIZE = (128, 72)
 ITEM_IMAGE_SIZE = (66, 48)
@@ -296,6 +296,24 @@ def _death_totals(player: dict[str, Any]) -> dict[str, int | None]:
     }
 
 
+def _errands(player: dict[str, Any]) -> dict[str, int | None]:
+    """Smokes, dusts and gems bought, pings, couriers and enemy wards killed, buybacks and runes picked up; None while the
+    match is unparsed. OpenDota leaves `pings` out for a player who never pinged, so in a parsed match that is 0."""
+    if player.get("purchase_log") is None:
+        return dict.fromkeys(("smoke", "dust", "gem", "pings", "couriers", "dewards", "buybacks", "runes"))
+    bought = [purchase.get("key") for purchase in player["purchase_log"]]
+    return {
+        "smoke": bought.count("smoke_of_deceit"),
+        "dust": bought.count("dust"),
+        "gem": bought.count("gem"),
+        "pings": player.get("pings") or 0,
+        "couriers": player.get("courier_kills"),
+        "dewards": (player.get("observer_kills") or 0) + (player.get("sentry_kills") or 0),
+        "buybacks": player.get("buyback_count"),
+        "runes": player.get("rune_pickups"),
+    }
+
+
 def _firsts(raw: dict[str, Any]) -> dict[str, list[Any] | None]:
     """The side that drew first blood, destroyed the first tower and killed the first Roshan, and when.
     A destroyed goodguys (Radiant) tower counts for Dire. None when it did not happen or is not in the parse."""
@@ -393,6 +411,7 @@ def summarise(raw: dict[str, Any], constants: dict[str, Any]) -> dict[str, Any]:
                 "fb": int(bool(player.get("firstblood_claimed"))),
                 "aegis_stolen": stolen_by_slot.get(player.get("player_slot"), 0),
                 **_death_totals(player),
+                **_errands(player),
             }
         )
     return {
@@ -572,6 +591,20 @@ def schedule_retry(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
     return {**entry, "attempts": attempts, "next_check_utc": _iso(now + timedelta(hours=delay))}
 
 
+def keep_dated_values(summary: dict[str, Any], old: dict[str, Any]) -> None:
+    """When a match is refetched only for new fields, keep what depends on the day it was fetched: OpenDota's
+    percentiles move with recent public games (and the site's scores with them), and talent texts show the current
+    patch's numbers, not those the match was played with."""
+    before = {player["slot"]: player for player in old["players"]}
+    for player in summary["players"]:
+        known = before.get(player["slot"], {})
+        if player["bm"] and known.get("bm"):
+            player["bm"] = {**player["bm"], **known["bm"]}
+        texts = {talent["id"]: talent["text"] for talent in known.get("talents") or []}
+        for talent in player["talents"]:
+            talent["text"] = texts.get(talent["id"], talent["text"])
+
+
 def refresh_match_details(
     *,
     data_dir: Path,
@@ -637,6 +670,8 @@ def refresh_match_details(
                 continue
 
         summary = summarise(raw, constants)
+        if old is not None and old.get("v") != SUMMARY_VERSION and old["parse"] == summary["parse"] == "parsed":
+            keep_dated_values(summary, old)
         if summary["parse"] == "pending" and old is not None and old["parse"] == "unavailable":
             summary["parse"] = "unavailable"
         elif summary["parse"] == "pending":

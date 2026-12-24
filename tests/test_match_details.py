@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from match_details import build_constants, refresh_match_details, summarise
+from match_details import SUMMARY_VERSION, build_constants, refresh_match_details, summarise
 
 HEROES = {"1": {"id": 1, "name": "npc_dota_hero_antimage", "localized_name": "Anti-Mage", "img": "/am.png"}}
 ITEMS = {
@@ -132,6 +132,26 @@ def test_parsed_recheck_writes_detail_and_clears_queue(tmp_path: Path) -> None:
     detail = json.loads((tmp_path / "matches" / "7.json").read_text())
     assert detail["gold_adv"] == [0, 100]
     assert [objective["type"] for objective in detail["objectives"]] == ["CHAT_MESSAGE_ROSHAN_KILL"]
+
+
+def test_a_refetch_for_new_fields_keeps_percentiles_and_talent_texts(tmp_path: Path) -> None:
+    constants = build_constants(HEROES, ITEMS)
+    constants["talents"] = {"1": [{"id": 901, "tier": 1, "text": "+30 damage"}, {"id": 902, "tier": 1, "text": "+200 Health"}]}
+    (tmp_path / "constants.json").write_text(json.dumps(constants))
+    raw = raw_match(7, parsed=True)
+    raw["players"][0].update(ability_upgrades_arr=[901], benchmarks={"gold_per_min": {"pct": 0.5}})
+    client = FakeClient({"/matches/7": raw})
+    old = run(tmp_path, client, START)["summary"]
+    old["v"] = SUMMARY_VERSION - 1
+    old["players"][0]["talents"][0]["text"] = "+25 damage"
+    (tmp_path / "matches.json").write_text(json.dumps({"matches": [old]}))
+    raw["players"][0]["benchmarks"] = {"gold_per_min": {"pct": 0.7}, "xp_per_min": {"pct": 0.6}}
+
+    summary = run(tmp_path, client, START)["summary"]
+
+    assert summary["v"] == SUMMARY_VERSION
+    assert summary["players"][0]["bm"] == {"gpm": 50, "xpm": 60}
+    assert summary["players"][0]["talents"][0]["text"] == "+25 damage"
 
 
 def test_lane_results_compare_ten_minute_gold_by_lane() -> None:
@@ -267,6 +287,24 @@ def test_summary_totals_the_death_log() -> None:
     assert (players[1]["dead"], players[1]["gold_lost"], players[1]["quick"]) == (0, 0, 0)
     unparsed = summarise(raw_match(8, parsed=False), build_constants(HEROES, ITEMS))["players"][0]
     assert (unparsed["dead"], unparsed["gold_lost"], unparsed["quick"]) == (None, None, None)
+
+
+def test_summary_counts_support_purchases_and_errands() -> None:
+    raw = raw_match(7, parsed=True)
+    raw["players"][0].update(
+        purchase_log=[{"time": 0, "key": "dust"}, {"time": 60, "key": "smoke_of_deceit"}, {"time": 90, "key": "smoke_of_deceit"},
+                      {"time": 1500, "key": "gem"}],
+        pings=31, courier_kills=1, observer_kills=2, sentry_kills=3, buyback_count=1, rune_pickups=4,
+    )
+    raw["players"][1].update(purchase_log=[], courier_kills=0, observer_kills=0, sentry_kills=0, buyback_count=0, rune_pickups=0)
+    raw["players"][2]["purchase_log"] = None
+    keys = ("smoke", "dust", "gem", "pings", "couriers", "dewards", "buybacks", "runes")
+
+    players = summarise(raw, build_constants(HEROES, ITEMS))["players"]
+
+    assert [players[0][key] for key in keys] == [2, 1, 1, 31, 1, 5, 1, 4]
+    assert [players[1][key] for key in keys] == [0] * 8
+    assert [players[2][key] for key in keys] == [None] * 8
 
 
 def test_detail_keeps_opendota_death_and_buyback_logs() -> None:
